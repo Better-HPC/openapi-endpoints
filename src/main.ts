@@ -36,7 +36,6 @@ export async function main(args: readonly string[]): Promise<number> {
   try {
     // Parse the raw command line arguments
     const parsedArgs = parseArgs(parser, args);
-    console.log("Parsed: %o", parsedArgs);
 
     // Fetch and parse the openapi specification
     const openApiSource = await readOpenApiSource(parsedArgs.schema);
