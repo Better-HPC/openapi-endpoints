@@ -115,9 +115,9 @@ export interface ResolvedResponse {
  * uses the empty schema, which accepts any value.
  */
 export type ResolvedContent =
-  | {readonly kind: "none"}
-  | {readonly kind: "other"}
-  | {readonly kind: "json"; readonly schemas: readonly SchemaSite[]};
+  | { readonly kind: "none" }
+  | { readonly kind: "other" }
+  | { readonly kind: "json"; readonly schemas: readonly SchemaSite[] };
 
 /** A TypeScript keyword type used in generated code. */
 export type KeywordName = "boolean" | "never" | "null" | "number" | "string" | "undefined" | "unknown" | "void";
@@ -197,13 +197,13 @@ export interface ModuleNode {
  * modified after they are created, so the same node can be shared.
  */
 export type TypeNode =
-  | {readonly kind: "keyword"; readonly name: KeywordName}
-  | {readonly kind: "literal"; readonly value: LiteralValue}
-  | {readonly kind: "reference"; readonly name: string}
-  | {readonly kind: "array"; readonly element: TypeNode}
-  | {readonly kind: "union"; readonly members: readonly TypeNode[]}
-  | {readonly kind: "intersection"; readonly members: readonly TypeNode[]}
-  | {readonly kind: "object"; readonly properties: readonly PropertyNode[]; readonly indexType: TypeNode | null};
+  | { readonly kind: "keyword"; readonly name: KeywordName }
+  | { readonly kind: "literal"; readonly value: LiteralValue }
+  | { readonly kind: "reference"; readonly name: string }
+  | { readonly kind: "array"; readonly element: TypeNode }
+  | { readonly kind: "union"; readonly members: readonly TypeNode[] }
+  | { readonly kind: "intersection"; readonly members: readonly TypeNode[] }
+  | { readonly kind: "object"; readonly properties: readonly PropertyNode[]; readonly indexType: TypeNode | null };
 
 /** The `boolean` type. */
 export const BOOLEAN = keyword("boolean");

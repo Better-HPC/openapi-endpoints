@@ -1,7 +1,7 @@
 /** Rendering of syntax nodes as the source text of the generated module. */
 
-import type { DeclarationNode, LiteralValue, ModuleNode, TypeDeclarationNode, TypeNode } from "./utils.ts";
 import type { OpenApiInfo } from "../openapi/parse.ts";
+import type { DeclarationNode, LiteralValue, ModuleNode, TypeDeclarationNode, TypeNode } from "./utils.ts";
 
 /** Name of the generator, shown in the header comment of generated modules. */
 const GENERATOR_NAME = "openapi-endpoints";
@@ -115,7 +115,7 @@ function printType(node: TypeNode, depth = 0): string {
  * @param depth The nesting level of the object type.
  * @returns The TypeScript source for the object type.
  */
-function printObject(node: Extract<TypeNode, {kind: "object"}>, depth: number): string {
+function printObject(node: Extract<TypeNode, { kind: "object" }>, depth: number): string {
   if (node.properties.length === 0) {
     return node.indexType ? `{ [key: string]: ${printType(node.indexType, depth)} }` : "{}";
   }
