@@ -50,6 +50,10 @@ export function parseArgs(command: Parser, args: readonly string[]): ParsingResu
   const {output, check} = command.opts();
 
   // Validate parsed arguments
+  if (output === "") {
+    command.error("error: option '--output <file>' requires a non-empty path");
+  }
+
   if (!check) {
     return {action: "generate", schema, output};
   } else if (output) {
