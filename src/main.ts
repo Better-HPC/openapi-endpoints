@@ -37,6 +37,7 @@ export async function main(args: readonly string[], streams: OutputStreams = pro
   try {
     // Parse the raw command line arguments
     const parsedArgs = parseArgs(parser, args);
+    console.log("Parsed: %o", parsedArgs);
 
     // Fetch and parse the openapi specification
     const openApiSource = await readOpenApiSource(parsedArgs.schema);
@@ -60,10 +61,14 @@ export async function main(args: readonly string[], streams: OutputStreams = pro
     return EXIT_SUCCESS;
 
   } catch (error) {
+    // Commander has already printed its own message
+    if (error instanceof CommanderError) {
+      return error.exitCode;
+    }
+
     const message = error instanceof Error ? error.message : String(error);
-    const errorCode = error instanceof CommanderError ? error.exitCode : EXIT_FAILURE;
-    parser.error(message);
-    return errorCode;
+    streams.stderr.write(`error: ${message}\n`);
+    return EXIT_FAILURE;
   }
 }
 
