@@ -1,11 +1,4 @@
-/**
- * Resolution of an OpenAPI document into the parts that are converted to types.
- *
- * This is the only generation step that reads the OpenAPI document. It follows the
- * references to shared parameters, request bodies, and responses, merges path item
- * parameters into each operation, and picks out the JSON media types. Schemas are
- * passed on unconverted, together with their location for error messages.
- */
+/** Resolution of an OpenAPI document into the parts that are converted to types. */
 
 import type { ComponentSection, OpenApiDocument } from "../openapi/parse.ts";
 import {
@@ -130,7 +123,7 @@ function resolveOperation(
   return {
     method,
     docs: buildDocs([operation["summary"], operation["description"]], tags),
-    parameters: resolveParameters(parameters),
+    parameters: resolveParameters(parameters, document),
     requestBody: resolveRequestBody(operation, document, pointer),
     responses: resolveResponses(operation, document, pointer),
   };
@@ -194,9 +187,11 @@ function mergeParameters(shared: readonly Parameter[], own: readonly Parameter[]
  * Path parameters are always required. Query parameters are required only if marked as required.
  *
  * @param parameters The operation's parameters, in every location.
+ * @param document The OpenAPI document containing the parameters.
  * @returns The path and query parameters, in their original order.
+ * @throws Error If a parameter's media type reference cannot be resolved.
  */
-function resolveParameters(parameters: readonly Parameter[]): ResolvedParameter[] {
+function resolveParameters(parameters: readonly Parameter[], document: OpenApiDocument): ResolvedParameter[] {
   const resolved: ResolvedParameter[] = [];
   for (const {name, location, definition, pointer} of parameters) {
     // Header and cookie parameters are not part of the endpoint map
@@ -210,7 +205,7 @@ function resolveParameters(parameters: readonly Parameter[]): ResolvedParameter[
       location,
       required: location === "path" || definition["required"] === true,
       docs: buildDocs([definition["description"]], tags),
-      schema: parameterSchema(definition, pointer),
+      schema: parameterSchema(definition, document, pointer),
     });
   }
 
@@ -221,10 +216,12 @@ function resolveParameters(parameters: readonly Parameter[]): ResolvedParameter[
  * Return the schema describing a parameter's value.
  *
  * @param definition The parameter object.
+ * @param document The OpenAPI document containing the parameter.
  * @param pointer Location of the parameter object.
  * @returns The schema, or the empty schema if the parameter defines none.
+ * @throws Error If the parameter's media type reference cannot be resolved.
  */
-function parameterSchema(definition: Record<string, unknown>, pointer: string): SchemaSite {
+function parameterSchema(definition: Record<string, unknown>, document: OpenApiDocument, pointer: string): SchemaSite {
   if (Object.hasOwn(definition, "schema")) {
     return {schema: definition["schema"], pointer: `${pointer}/schema`};
   }
@@ -237,7 +234,7 @@ function parameterSchema(definition: Record<string, unknown>, pointer: string): 
   }
 
   const [mediaType, media] = mediaEntry;
-  return mediaSchema(media, joinPointer(`${pointer}/content`, mediaType));
+  return mediaSchema(media, document, joinPointer(`${pointer}/content`, mediaType));
 }
 
 /**
@@ -247,7 +244,7 @@ function parameterSchema(definition: Record<string, unknown>, pointer: string): 
  * @param document The OpenAPI document containing the operation.
  * @param pointer Location of the operation.
  * @returns The request body, or `undefined` if the operation does not accept one.
- * @throws Error If the request body reference cannot be resolved.
+ * @throws Error If the request body or one of its media types cannot be resolved.
  */
 function resolveRequestBody(operation: Record<string, unknown>, document: OpenApiDocument, pointer: string): ResolvedBody | undefined {
   if (!Object.hasOwn(operation, "requestBody")) {
@@ -255,7 +252,7 @@ function resolveRequestBody(operation: Record<string, unknown>, document: OpenAp
   }
 
   const body = resolveObject(operation["requestBody"], "requestBodies", document, `${pointer}/requestBody`);
-  return {required: body.value["required"] === true, content: resolveContent(body.value, body.pointer)};
+  return {required: body.value["required"] === true, content: resolveContent(body.value, document, body.pointer)};
 }
 
 /**
@@ -267,7 +264,7 @@ function resolveRequestBody(operation: Record<string, unknown>, document: OpenAp
  * @param document The OpenAPI document containing the operation.
  * @param pointer Location of the operation.
  * @returns The responses, sorted by status.
- * @throws Error If a response reference cannot be resolved.
+ * @throws Error If a response or one of its media types cannot be resolved.
  */
 function resolveResponses(operation: Record<string, unknown>, document: OpenApiDocument, pointer: string): ResolvedResponse[] {
   const responsesPointer = `${pointer}/responses`;
@@ -278,7 +275,7 @@ function resolveResponses(operation: Record<string, unknown>, document: OpenApiD
     return {
       status,
       docs: buildDocs([response.value["description"]]),
-      content: resolveContent(response.value, response.pointer),
+      content: resolveContent(response.value, document, response.pointer),
     };
   });
 }
@@ -287,10 +284,12 @@ function resolveResponses(operation: Record<string, unknown>, document: OpenApiD
  * Resolve the media types of a request body or response.
  *
  * @param owner The request body or response object.
+ * @param document The OpenAPI document containing the owner.
  * @param pointer Location of the owner.
  * @returns The schemas of the JSON media types, or the kind of content if none are JSON.
+ * @throws Error If a JSON media type reference cannot be resolved.
  */
-function resolveContent(owner: Record<string, unknown>, pointer: string): ResolvedContent {
+function resolveContent(owner: Record<string, unknown>, document: OpenApiDocument, pointer: string): ResolvedContent {
   const contentPointer = `${pointer}/content`;
   const content = (owner["content"] ?? {}) as Record<string, unknown>;
   const mediaTypes = Object.keys(content);
@@ -303,26 +302,33 @@ function resolveContent(owner: Record<string, unknown>, pointer: string): Resolv
     return {kind: "other"};
   }
 
-  const schemas = jsonMediaTypes.map((mediaType) => mediaSchema(content[mediaType], joinPointer(contentPointer, mediaType)));
+  const schemas = jsonMediaTypes.map((mediaType) => {
+    return mediaSchema(content[mediaType], document, joinPointer(contentPointer, mediaType));
+  });
   return {kind: "json", schemas};
 }
 
 /**
  * Return the schema of a media type object.
  *
- * @param media The media type object.
+ * Media type objects may reference a shared component in `components.mediaTypes`,
+ * which OpenAPI 3.2 introduced.
+ *
+ * @param media The media type object, which may be a reference object.
+ * @param document The OpenAPI document containing the media type object.
  * @param pointer Location of the media type object.
  * @returns The schema, or the empty schema if the media type defines none.
+ * @throws Error If the media type reference cannot be resolved.
  */
-function mediaSchema(media: unknown, pointer: string): SchemaSite {
-  const mediaObject = media as Record<string, unknown>;
-  return Object.hasOwn(mediaObject, "schema")
-    ? {schema: mediaObject["schema"], pointer: `${pointer}/schema`}
-    : {schema: {}, pointer};
+function mediaSchema(media: unknown, document: OpenApiDocument, pointer: string): SchemaSite {
+  const resolved = resolveObject(media, "mediaTypes", document, pointer);
+  return Object.hasOwn(resolved.value, "schema")
+    ? {schema: resolved.value["schema"], pointer: `${resolved.pointer}/schema`}
+    : {schema: {}, pointer: resolved.pointer};
 }
 
 /**
- * Return a parameter, request body, or response object with references resolved.
+ * Return a parameter, request body, response, or media type object with references resolved.
  *
  * References are followed until an object without a `$ref` is found. Because the
  * resolved location is returned, a problem inside a shared component is reported at

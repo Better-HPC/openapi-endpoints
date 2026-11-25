@@ -1,11 +1,4 @@
-/**
- * Intermediate representations passed between the code generation steps.
- *
- * `resolveDocument` turns an OpenAPI document into a `ResolvedApi`, `deriveDeclarations`
- * converts that into a `ModuleNode`, and `assignNames` gives the module's model types
- * their TypeScript names before `renderModule` prints it. The steps share the types,
- * constructors, and helpers in this module, but never import each other.
- */
+/** Intermediate OpenAPI representations passed between the code generation steps. */
 
 import type { OpenApiInfo } from "../openapi/parse.ts";
 

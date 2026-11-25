@@ -1,11 +1,4 @@
-/**
- * Conversion of a resolved document into the declarations of the generated module.
- *
- * Schemas are converted into TypeScript types, both for the model types declared for
- * `components.schemas` and for the parameters and bodies of the operations in the
- * `Endpoints` map. References to other schemas become references to their model types,
- * named by schema name until `assignNames` gives the models their TypeScript names.
- */
+/** Conversion of a resolved OpenAPI document into TypeScript declarations. */
 
 import {
   arrayOf,

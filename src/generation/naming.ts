@@ -1,11 +1,4 @@
-/**
- * Assignment of TypeScript names to the model types of a generated module.
- *
- * This is the last generation step, so it sees every declaration in the module. Each
- * model type is renamed from its schema name to a valid TypeScript identifier, the names
- * are checked against each other and against the fixed endpoint declarations, and the
- * references to the models are updated to match.
- */
+/** Assignment of TypeScript names to the model types of a generated module. */
 
 import {
   arrayOf,
