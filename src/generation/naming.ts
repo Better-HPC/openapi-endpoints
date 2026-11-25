@@ -14,25 +14,12 @@ import {
 /** Regex matching for runs of characters that separate words in a schema name. */
 const WORD_SEPARATORS = /[^A-Za-z0-9]+/;
 
-/** Reserved names that cannot be used for TypeScript types and interfaces. */
-const RESERVED_TYPE_NAMES: ReadonlySet<string> = new Set([
-  // Reserved words
-  "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
-  "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function",
-  "if", "implements", "import", "in", "instanceof", "interface", "let", "new", "null", "package",
-  "private", "protected", "public", "return", "static", "super", "switch", "this", "throw",
-  "true", "try", "typeof", "var", "void", "while", "with", "yield",
-
-  // Predefined types
-  "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "undefined", "unknown",
-]);
-
 /**
  * Give every model type in a module a valid TypeScript name.
  *
  * Model types are renamed from their schema names, and references to them are updated
  * to match. An error is thrown if two schemas produce the same type name, or if a type
- * name conflicts with a TypeScript keyword, a built-in type, or an endpoint declaration.
+ * name conflicts with an endpoint declaration such as `Endpoints` or `HttpMethod`.
  *
  * @param module The module, with model types named after their schemas.
  * @returns The module, with model types named for TypeScript.
@@ -48,9 +35,9 @@ export function assignNames(module: ModuleNode): ModuleNode {
     const pointer = joinPointer("#/components/schemas", schemaName);
     const typeName = toIdentifier(schemaName, pointer);
 
-    // Ensure type name does not conflict with reserved names or endpoint declarations
-    if (RESERVED_TYPE_NAMES.has(typeName) || endpointNames.has(typeName)) {
-      throw new Error(`Schema name ${JSON.stringify(schemaName)} conflicts with a reserved type name at ${pointer}`);
+    // PascalCase names cannot be TypeScript keywords, but they can collide with endpoint declarations
+    if (endpointNames.has(typeName)) {
+      throw new Error(`Schema name ${JSON.stringify(schemaName)} conflicts with the generated type ${JSON.stringify(typeName)} at ${pointer}`);
     }
 
     // Ensure type name is not a duplicate

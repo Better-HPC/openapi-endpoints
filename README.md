@@ -58,7 +58,7 @@ The generated TypeScript file includes one interface or type alias for every sch
 Schema names are converted into PascalCase, so `pet-status`, `pet_status`, and `petStatus` all become `PetStatus`.
 The rest of each word keeps its casing, so names like `HTTPError` are unmodified.
 Any names starting with a digit get a leading underscore.
-Generation fails if two schemas convert to the same name, or if a schema uses a reserved word.
+Generation fails if two schemas convert to the same name, or to the name of a reserved type.
 
 Given an OpenAPI schema like the following:
 
