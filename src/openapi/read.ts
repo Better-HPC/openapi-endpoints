@@ -28,22 +28,32 @@ export interface FileContent {
 /**
  * Read an OpenAPI document from a file path or URL.
  *
- * HTTP and HTTPS URLs are downloaded, `file:` URLs are read from disk, and anything
- * else is treated as a file path. Windows paths such as `C:\api.yaml` are treated
- * as file paths even though they also parse as URLs.
+ * HTTP and HTTPS URLs are downloaded, `file:` URLs are read from disk,
+ * and anything else is treated as a local file path.
  *
  * @param source The file path or URL.
  * @returns The document contents and file name.
  * @throws Error If the file cannot be read or the download fails.
  */
 export async function readOpenApiSource(source: string): Promise<FileContent> {
-  const url = URL.canParse(source) ? new URL(source) : undefined;
+  let path = source;
 
-  if (url !== undefined && REMOTE_PROTOCOLS.has(url.protocol)) {
-    return fetchRemoteFile(url);
+  // Check whether the file source is a URL
+  if (URL.canParse(source)) {
+    const url = new URL(source);
+
+    // Download HTTP and HTTPS URLs
+    if (REMOTE_PROTOCOLS.has(url.protocol)) {
+      return fetchRemoteFile(url);
+    }
+
+    // Convert `file:` URLs into file paths
+    if (url.protocol === "file:") {
+      path = fileURLToPath(url);
+    }
   }
 
-  const path = url?.protocol === "file:" ? fileURLToPath(url) : source;
+  // Read non-URLs from disk
   return {text: await readFile(path, "utf8"), name: basename(path)};
 }
 
@@ -59,17 +69,17 @@ export async function readOpenApiSource(source: string): Promise<FileContent> {
  */
 async function fetchRemoteFile(url: URL): Promise<FileContent> {
   let response: Response;
+
   try {
     response = await fetch(url, {signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)});
   } catch (error) {
-    // Node reports network failures as "fetch failed" and puts the useful detail in `cause`
-    const detail = error instanceof Error && error.cause instanceof Error ? error.cause : error;
-    const reason = detail instanceof Error ? detail.message : String(detail);
-    throw new Error(`Could not download ${url.href}: ${reason}`);
+    throw new Error(`Could not download ${url.href}: Connection failed.`);
   }
 
   if (!response.ok) {
-    throw new Error(`Could not download ${url.href}: the server responded with ${response.status} ${response.statusText}`.trimEnd());
+    throw new Error(
+      `Could not download ${url.href}: the server responded with ${response.status} ${response.statusText}`.trimEnd()
+    );
   }
 
   const name = decodePathSegment(basename(url.pathname)) || url.hostname;
