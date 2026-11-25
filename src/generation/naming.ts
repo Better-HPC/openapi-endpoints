@@ -6,11 +6,8 @@ import { ENDPOINT_TYPE_NAMES } from "./endpoints.ts";
 /** Maps OpenAPI schema names to TypeScript names. */
 export type ModelNameMap = ReadonlyMap<string, string>;
 
-/** Regex matching for valid TypeScript identifiers. */
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-/** Regex matching for characters that cannot appear in TypeScript identifiers. */
-const NON_IDENTIFIER_CHARACTERS = /[^A-Za-z0-9_$]+/;
+/** Regex matching for runs of characters that separate words in a schema name. */
+const WORD_SEPARATORS = /[^A-Za-z0-9]+/;
 
 /** Reserved names that cannot be used for TypeScript types and interfaces. */
 const RESERVED_TYPE_NAMES: ReadonlySet<string> = new Set([
@@ -70,8 +67,10 @@ export function deriveModelNames(openApiSpec: OpenApiDocument): ModelNameMap {
 /**
  * Convert an OpenAPI schema name into a valid TypeScript identifier.
  *
- * Valid identifiers are returned unchanged. Other names are split on invalid characters
- * and joined in PascalCase, with an underscore prefix if the result starts with a digit.
+ * Names are split into words on any character other than an ASCII letter or digit,
+ * including `_` and `$`, and the words are joined in PascalCase. The rest of each word
+ * keeps its original casing, so acronyms such as `HTTPError` are preserved. The result
+ * is prefixed with an underscore if it starts with a digit.
  *
  * @param name The OpenAPI schema name.
  * @param pointer Location of the schema in the document.
@@ -79,13 +78,8 @@ export function deriveModelNames(openApiSpec: OpenApiDocument): ModelNameMap {
  * @throws Error If the name contains no characters usable in an identifier.
  */
 function toIdentifier(name: string, pointer: string): string {
-  if (IDENTIFIER.test(name)) {
-    return name;
-  }
-
-  // Convert names with invalid characters to PascalCase
   const identifier = name
-    .split(NON_IDENTIFIER_CHARACTERS)
+    .split(WORD_SEPARATORS)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join("");
 
