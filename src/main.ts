@@ -15,7 +15,7 @@ import { deriveModels } from "./generation/models.ts";
 import { deriveModelNames } from "./generation/naming.ts";
 import { parseOpenApiText } from "./openapi/parse.ts";
 import { readOpenApiSource } from "./openapi/read.ts";
-import { checkOutput, type OutputStreams, writeOutput } from "./rendering/output.ts";
+import { checkOutput, writeOutput } from "./rendering/output.ts";
 import { renderModule } from "./rendering/render.ts";
 
 /** Exit code for a successful run. */
@@ -28,10 +28,9 @@ const EXIT_FAILURE = 1;
  * Generate TypeScript definitions from an OpenAPI document.
  *
  * @param args The application command line arguments, excluding the executable and script paths.
- * @param streams Input/Output streams for generated code and messages.
  * @returns A promise for the process exit code.
  */
-export async function main(args: readonly string[], streams: OutputStreams = process): Promise<number> {
+export async function main(args: readonly string[]): Promise<number> {
   const parser = createParser(pkg.version);
 
   try {
@@ -53,11 +52,11 @@ export async function main(args: readonly string[], streams: OutputStreams = pro
 
     // Deliver the generated code
     if (parsedArgs.action === "check") {
-      const upToDate = checkOutput(code, parsedArgs.output, streams);
+      const upToDate = checkOutput(code, parsedArgs.output);
       return upToDate ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
-    writeOutput(code, parsedArgs.output, streams);
+    writeOutput(code, parsedArgs.output);
     return EXIT_SUCCESS;
 
   } catch (error) {
@@ -67,7 +66,7 @@ export async function main(args: readonly string[], streams: OutputStreams = pro
     }
 
     const message = error instanceof Error ? error.message : String(error);
-    streams.stderr.write(`error: ${message}\n`);
+    process.stderr.write(`error: ${message}\n`);
     return EXIT_FAILURE;
   }
 }

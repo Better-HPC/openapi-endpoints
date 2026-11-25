@@ -1,16 +1,7 @@
-/** Delivery of generated code and messages to the user. */
+/** Delivery and validation of generated code to the user. */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-
-/** Streams the command line interface writes output and messages to. */
-export interface OutputStreams {
-  /** Destination for generated code and status messages. */
-  readonly stdout: { write(text: string): unknown };
-
-  /** Destination for error messages. */
-  readonly stderr: { write(text: string): unknown };
-}
 
 /**
  * Write generated code to a file, or to standard output if no file is given.
@@ -19,18 +10,17 @@ export interface OutputStreams {
  *
  * @param code The generated code.
  * @param path The output file path, or `undefined` to write to standard output.
- * @param streams Streams for output and messages.
  * @throws Error If the file or its parent directories cannot be written.
  */
-export function writeOutput(code: string, path: string | undefined, streams: OutputStreams): void {
+export function writeOutput(code: string, path: string | undefined): void {
   if (path === undefined) {
-    streams.stdout.write(code);
+    process.stdout.write(code);
     return;
   }
 
   mkdirSync(dirname(path), {recursive: true});
   writeFileSync(path, code, "utf8");
-  streams.stdout.write(`Wrote ${path}\n`);
+  process.stdout.write(`Wrote ${path}\n`);
 }
 
 /**
@@ -38,19 +28,18 @@ export function writeOutput(code: string, path: string | undefined, streams: Out
  *
  * @param code The generated code.
  * @param path The output file path.
- * @param streams Streams for output and messages.
  * @returns Whether the file exists and matches the generated code.
  * @throws Error If the file exists but cannot be read.
  */
-export function checkOutput(code: string, path: string, streams: OutputStreams): boolean {
+export function checkOutput(code: string, path: string): boolean {
   const existingCode = readOptionalFile(path);
   if (existingCode === code) {
-    streams.stdout.write(`${path} is up to date\n`);
+    process.stdout.write(`${path} is up to date\n`);
     return true;
   }
 
   const problem = existingCode === undefined ? "does not exist" : "is out of date";
-  streams.stderr.write(`error: ${path} ${problem}. Run the command without --check to regenerate it.\n`);
+  process.stderr.write(`error: ${path} ${problem}. Run the command without --check to regenerate it.\n`);
   return false;
 }
 
