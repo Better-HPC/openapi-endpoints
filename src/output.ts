@@ -26,6 +26,9 @@ export function writeOutput(code: string, path: string | undefined): void {
 /**
  * Compare generated code with the contents of an existing output file.
  *
+ * Line endings are ignored, so a file checked out with CRLF line endings, for example
+ * by Git on Windows, still matches code generated with LF line endings.
+ *
  * @param code The generated code.
  * @param path The output file path.
  * @returns Whether the file exists and matches the generated code.
@@ -33,7 +36,7 @@ export function writeOutput(code: string, path: string | undefined): void {
  */
 export function checkOutput(code: string, path: string): boolean {
   const existingCode = readOptionalFile(path);
-  if (existingCode === code) {
+  if (existingCode !== undefined && normalizeLineEndings(existingCode) === normalizeLineEndings(code)) {
     process.stdout.write(`${path} is up to date\n`);
     return true;
   }
@@ -60,4 +63,14 @@ function readOptionalFile(path: string): string | undefined {
 
     throw error;
   }
+}
+
+/**
+ * Convert CRLF line endings to LF.
+ *
+ * @param text The text to convert.
+ * @returns The text with LF line endings.
+ */
+function normalizeLineEndings(text: string): string {
+  return text.replaceAll("\r\n", "\n");
 }

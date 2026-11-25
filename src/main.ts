@@ -16,7 +16,7 @@ import { renderModule } from "./generation/render.ts";
 import { resolveDocument } from "./generation/resolve.ts";
 import { parseOpenApiText } from "./openapi/parse.ts";
 import { readOpenApiSource } from "./openapi/read.ts";
-import { checkOutput, writeOutput } from "./rendering/output.ts";
+import { checkOutput, writeOutput } from "./output.ts";
 
 /** Exit code for a successful run. */
 const EXIT_SUCCESS = 0;
