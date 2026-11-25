@@ -1,6 +1,7 @@
 /** Parsing and validation for OpenAPI documents. */
 
 import { type Document, isAlias, isScalar, parseDocument } from "yaml";
+import { expectRecord, optionalRecord } from "../helpers/pointers.ts";
 
 /** Minor versions of the OpenAPI specification supported by this package. */
 const SUPPORTED_VERSIONS: ReadonlySet<string> = new Set(["3.0", "3.1", "3.2"]);
@@ -144,41 +145,4 @@ function validateDocument(value: unknown): OpenApiDocument {
   }
 
   return value as OpenApiDocument;
-}
-
-/**
- * Return a value cast as a key/value object.
- *
- * Returns the value unchanged if it is an object other than an array or `null`.
- * Otherwise, throws an error that includes the location of the value in its
- * parent OpenAPI document.
- *
- * @param value The value to check.
- * @param pointer Location of the value in the document.
- * @returns The value, typed as a key/value object.
- * @throws Error If the value is an array, `null`, or not an object.
- */
-export function expectRecord(value: unknown, pointer: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`Expected an object at ${pointer}`);
-  }
-
-  return value as Record<string, unknown>;
-}
-
-/**
- * Return an optional property cast as a key/value object.
- *
- * Returns an empty object if the property is missing, so callers can iterate
- * over the result without checking for its absence. If the property is
- * present, it is checked the same way as in `expectRecord`.
- *
- * @param parent The object containing the property.
- * @param key The property name.
- * @param pointer Location of the parent object in the document.
- * @returns The property value, or an empty object if the property is missing.
- * @throws Error If the property is present but is not a key/value object.
- */
-export function optionalRecord(parent: Record<string, unknown>, key: string, pointer: string): Record<string, unknown> {
-  return Object.hasOwn(parent, key) ? expectRecord(parent[key], `${pointer}/${key}`) : {};
 }

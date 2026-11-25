@@ -41,10 +41,10 @@ export async function main(args: readonly string[]): Promise<number> {
     const openApiSource = await readOpenApiSource(parsedArgs.schema);
     const openApiSpec = parseOpenApiText(openApiSource.text);
 
-    // Derive TypeScript declarations and render the TS module
+    // Name the model types, derive TypeScript declarations, and render the TS module
     const api = resolveDocument(openApiSpec);
-    const declarations = deriveDeclarations(api);
-    const module = assignNames(declarations);
+    const typeNames = assignNames(api.schemas.keys());
+    const module = deriveDeclarations(api, typeNames);
     const code = renderModule(module, openApiSource.name);
 
     // Deliver the generated code

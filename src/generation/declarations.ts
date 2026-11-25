@@ -1,15 +1,19 @@
 /** Conversion of a resolved OpenAPI document into TypeScript declarations. */
 
-import { expectRecord, optionalRecord } from "../openapi/parse.ts";
+import {
+  componentNameFromRef,
+  expectRecord,
+  joinPointer,
+  optionalRecord,
+} from "../helpers/pointers.ts";
 import {
   arrayOf,
   BOOLEAN,
   buildDocs,
-  componentNameFromRef,
   declaration,
+  type GeneratedTypeName,
   HTTP_METHODS,
   intersection,
-  joinPointer,
   literal,
   type ModuleNode,
   NEVER,
@@ -34,7 +38,7 @@ import {
   union,
   UNKNOWN,
   VOID,
-} from "./utils.ts";
+} from "../helpers/index.ts";
 
 /** Schema keywords that determine the generated type in every supported OpenAPI version. */
 const SHARED_TYPE_KEYWORDS = [
@@ -97,8 +101,17 @@ const OBJECT_KEYWORDS = ["additionalProperties", "properties", "required"] as co
 /** Schema keywords that combine a list of subschemas. */
 type CompositionKeyword = "allOf" | "anyOf" | "oneOf";
 
+/** Settings shared by the conversion of every schema in a document. */
+interface ConversionContext {
+  /** Whether schemas follow the OpenAPI 3.0 rules rather than the JSON Schema rules of later versions. */
+  readonly isOpenApi30: boolean;
+
+  /** Model type names keyed by schema name. */
+  readonly typeNames: ReadonlyMap<string, string>;
+}
+
 /** Name of the declared endpoint map. */
-const ENDPOINTS_NAME = "Endpoints";
+const ENDPOINTS_NAME: GeneratedTypeName = "Endpoints";
 
 /** Documentation comment lines written above the endpoint map. */
 const ENDPOINTS_DOCS = [
@@ -130,22 +143,22 @@ const STATUS_KEY = "(S extends `${infer N extends number}` ? N : S)";
  * cannot describe, so they are declared as fixed TypeScript source.
  */
 const HELPER_DECLARATIONS: readonly SourceDeclarationNode[] = [
-  sourceDeclaration(
+  helperDeclaration(
     "HttpMethod",
     `export type HttpMethod = ${HTTP_METHODS.map((method) => JSON.stringify(method)).join(" | ")};`,
     ["An HTTP method that can define an operation."],
   ),
-  sourceDeclaration(
+  helperDeclaration(
     "EndpointPath",
     `export type EndpointPath = keyof ${ENDPOINTS_NAME} & string;`,
     ["A path defined in the endpoint map."],
   ),
-  sourceDeclaration(
+  helperDeclaration(
     "EndpointMethod",
     `export type EndpointMethod<P extends EndpointPath> = keyof ${ENDPOINTS_NAME}[P] & HttpMethod;`,
     ["An HTTP method that defines an operation on the given path."],
   ),
-  sourceDeclaration(
+  helperDeclaration(
     "EndpointPathsWith",
     [
       "export type EndpointPathsWith<M extends HttpMethod> = {",
@@ -154,7 +167,7 @@ const HELPER_DECLARATIONS: readonly SourceDeclarationNode[] = [
     ].join("\n"),
     ["Paths that define an operation for the given HTTP method."],
   ),
-  sourceDeclaration(
+  helperDeclaration(
     "EndpointOperation",
     [
       "export type EndpointOperation<P extends EndpointPath, M extends HttpMethod> =",
@@ -166,7 +179,7 @@ const HELPER_DECLARATIONS: readonly SourceDeclarationNode[] = [
   operationPartHelper("EndpointQueryParams", "query", "Query parameters for the given path and HTTP method."),
   operationPartHelper("EndpointRequestBody", "body", "Request body for the given path and HTTP method."),
   operationPartHelper("EndpointResponse", "response", "Successful response body for the given path and HTTP method."),
-  sourceDeclaration(
+  helperDeclaration(
     "EndpointStatusResponse",
     [
       "export type EndpointStatusResponse<P extends EndpointPath, M extends HttpMethod, S extends number | string> =",
@@ -183,21 +196,27 @@ const HELPER_DECLARATIONS: readonly SourceDeclarationNode[] = [
  *
  * The module declares one model type per schema in `components.schemas`, followed by
  * the `Endpoints` map, which has one property per path, and the helper types in
- * `HELPER_DECLARATIONS`. Model types are named after their schemas until `assignNames`
- * gives them TypeScript names.
+ * `HELPER_DECLARATIONS`.
  *
  * @param api The resolved document.
+ * @param typeNames Model type names keyed by schema name, as chosen by `assignNames`.
  * @returns The declarations of the generated module.
- * @throws Error If a schema cannot be converted, or model types reference each other in a cycle TypeScript rejects.
+ * @throws Error If a schema has no type name or cannot be converted, or model types reference each other in a cycle TypeScript rejects.
  */
-export function deriveDeclarations(api: ResolvedApi): ModuleNode {
+export function deriveDeclarations(api: ResolvedApi, typeNames: ReadonlyMap<string, string>): ModuleNode {
+  const context: ConversionContext = {isOpenApi30: api.isOpenApi30, typeNames};
   const models = [...api.schemas].map(([schemaName, {schema, pointer}]) => {
-    return declaration(schemaName, convertSchema(schema, api, pointer), schemaDocs(schema, api, pointer));
+    const typeName = typeNames.get(schemaName);
+    if (typeName === undefined) {
+      throw new Error(`No type name was assigned to schema ${JSON.stringify(schemaName)} at ${pointer}`);
+    }
+
+    return declaration(typeName, convertSchema(schema, context, pointer), schemaDocs(schema, context, pointer));
   });
 
-  checkReferenceCycles(models);
+  checkReferenceCycles(models, typeNames);
 
-  const paths = api.paths.map((path) => property(path.path, convertPath(path, api), false, path.docs));
+  const paths = api.paths.map((path) => property(path.path, convertPath(path, context), false, path.docs));
   return {
     info: api.info,
     models,
@@ -209,13 +228,13 @@ export function deriveDeclarations(api: ResolvedApi): ModuleNode {
  * Convert a path into an object type with one property per HTTP method.
  *
  * @param path The resolved path.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @returns The object type describing the operations on the path.
  * @throws Error If a schema used by an operation cannot be converted.
  */
-function convertPath(path: ResolvedPath, api: ResolvedApi): TypeNode {
+function convertPath(path: ResolvedPath, context: ConversionContext): TypeNode {
   return objectOf(path.operations.map((operation) => {
-    return property(operation.method, convertOperation(operation, api), false, operation.docs);
+    return property(operation.method, convertOperation(operation, context), false, operation.docs);
   }));
 }
 
@@ -223,20 +242,20 @@ function convertPath(path: ResolvedPath, api: ResolvedApi): TypeNode {
  * Convert an operation into an object type describing its requests and responses.
  *
  * @param operation The resolved operation.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @returns The object type with `path`, `query`, `body`, `response`, and `responses` properties.
  * @throws Error If a schema used by the operation cannot be converted.
  */
-function convertOperation(operation: ResolvedOperation, api: ResolvedApi): TypeNode {
+function convertOperation(operation: ResolvedOperation, context: ConversionContext): TypeNode {
   // Responses without content have no body
   const responses = operation.responses.map((response) => {
-    return property(response.status, convertContent(response.content, api) ?? VOID, false, response.docs);
+    return property(response.status, convertContent(response.content, context) ?? VOID, false, response.docs);
   });
 
   return objectOf([
-    property("path", convertParameters(operation.parameters, "path", api)),
-    property("query", convertParameters(operation.parameters, "query", api)),
-    property("body", convertRequestBody(operation.requestBody, api)),
+    property("path", convertParameters(operation.parameters, "path", context)),
+    property("query", convertParameters(operation.parameters, "query", context)),
+    property("body", convertRequestBody(operation.requestBody, context)),
     property("response", successResponse(responses)),
     property("responses", responses.length > 0 ? objectOf(responses) : NEVER),
   ]);
@@ -247,20 +266,20 @@ function convertOperation(operation: ResolvedOperation, api: ResolvedApi): TypeN
  *
  * @param parameters The operation's parameters.
  * @param location The parameter location to include.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @returns The object type, or `never` if the operation has no parameters in the location.
  * @throws Error If a parameter schema cannot be converted.
  */
 function convertParameters(
   parameters: readonly ResolvedParameter[],
   location: ResolvedParameter["location"],
-  api: ResolvedApi,
+  context: ConversionContext,
 ): TypeNode {
   const properties = parameters
     .filter((parameter) => parameter.location === location)
     .map((parameter) => {
       const {schema, pointer} = parameter.schema;
-      return property(parameter.name, convertSchema(schema, api, pointer), !parameter.required, parameter.docs);
+      return property(parameter.name, convertSchema(schema, context, pointer), !parameter.required, parameter.docs);
     });
 
   return properties.length > 0 ? objectOf(properties) : NEVER;
@@ -273,16 +292,16 @@ function convertParameters(
  * unless marked as required, so optional bodies also accept `undefined`.
  *
  * @param body The resolved request body, or `undefined` if the operation does not accept one.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @returns The request body type, or `never` if the operation does not accept a request body.
  * @throws Error If a schema of the body cannot be converted.
  */
-function convertRequestBody(body: ResolvedBody | undefined, api: ResolvedApi): TypeNode {
+function convertRequestBody(body: ResolvedBody | undefined, context: ConversionContext): TypeNode {
   if (body === undefined) {
     return NEVER;
   }
 
-  const type = convertContent(body.content, api) ?? UNKNOWN;
+  const type = convertContent(body.content, context) ?? UNKNOWN;
   return body.required ? type : union([type, UNDEFINED]);
 }
 
@@ -290,18 +309,18 @@ function convertRequestBody(body: ResolvedBody | undefined, api: ResolvedApi): T
  * Convert the media types of a request body or response into the type of the body.
  *
  * @param content The resolved media types.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @returns The union of the JSON schemas, `unknown` if no media type is JSON, or `undefined` if there are no media types.
  * @throws Error If a schema cannot be converted.
  */
-function convertContent(content: ResolvedContent, api: ResolvedApi): TypeNode | undefined {
+function convertContent(content: ResolvedContent, context: ConversionContext): TypeNode | undefined {
   switch (content.kind) {
     case "none":
       return undefined;
     case "other":
       return UNKNOWN;
     case "json":
-      return union(content.schemas.map(({schema, pointer}) => convertSchema(schema, api, pointer)));
+      return union(content.schemas.map(({schema, pointer}) => convertSchema(schema, context, pointer)));
   }
 }
 
@@ -327,40 +346,40 @@ function successResponse(responses: readonly PropertyNode[]): TypeNode {
  * the declared structure. The parts are intersected, and the OpenAPI 3.0 `nullable`
  * keyword adds `null`. The schema is assumed to be structurally valid OpenAPI, so only
  * the keywords that affect the generated type are checked. References to other schemas
- * use the schema name, which `assignNames` later replaces with the model type name.
+ * use the model type name.
  *
  * @param schema The schema to convert.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The TypeScript type for values matching the schema.
  * @throws Error If the schema is not an object or boolean, or uses an unsupported or malformed keyword.
  */
-function convertSchema(schema: unknown, api: ResolvedApi, pointer: string): TypeNode {
+function convertSchema(schema: unknown, context: ConversionContext, pointer: string): TypeNode {
   // OpenAPI 3.1 introduced boolean schemas that accept any value or no value
   if (typeof schema === "boolean") {
-    if (api.isOpenApi30) {
+    if (context.isOpenApi30) {
       throw new Error(`Boolean schemas are not supported in OpenAPI 3.0 at ${pointer}`);
     }
 
     return schema ? UNKNOWN : NEVER;
   }
 
-  const keywords = applicableKeywords(schema, api, pointer);
-  validateKeywords(keywords, api, pointer);
+  const keywords = applicableKeywords(schema, context, pointer);
+  validateKeywords(keywords, context, pointer);
 
   // Collect references and compositions of other schemas
   const parts: TypeNode[] = [];
   if (Object.hasOwn(keywords, "$ref")) {
-    parts.push(convertReference(keywords["$ref"], api, `${pointer}/$ref`));
+    parts.push(convertReference(keywords["$ref"], context, `${pointer}/$ref`));
   }
 
   if (Object.hasOwn(keywords, "allOf")) {
-    parts.push(intersection(convertMembers(keywords, "allOf", api, pointer)));
+    parts.push(intersection(convertMembers(keywords, "allOf", context, pointer)));
   }
 
   for (const keyword of ["oneOf", "anyOf"] as const) {
     if (Object.hasOwn(keywords, keyword)) {
-      parts.push(union(convertMembers(keywords, keyword, api, pointer)));
+      parts.push(union(convertMembers(keywords, keyword, context, pointer)));
     }
   }
 
@@ -370,7 +389,7 @@ function convertSchema(schema: unknown, api: ResolvedApi, pointer: string): Type
   } else if (Object.hasOwn(keywords, "enum")) {
     parts.push(convertEnum(keywords["enum"], `${pointer}/enum`));
   } else if (STRUCTURE_KEYWORDS.some((keyword) => Object.hasOwn(keywords, keyword))) {
-    const structure = convertStructure(keywords, api, pointer);
+    const structure = convertStructure(keywords, context, pointer);
 
     // An object type without properties accepts any object, so it only adds noise to the other parts
     if (parts.length === 0 || !isOpenObject(structure)) {
@@ -391,13 +410,13 @@ function convertSchema(schema: unknown, api: ResolvedApi, pointer: string): Type
  * so they produce no lines.
  *
  * @param schema The schema to describe.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The documentation comment lines.
  * @throws Error If the schema is not an object or boolean.
  */
-function schemaDocs(schema: unknown, api: ResolvedApi, pointer: string): string[] {
-  const keywords = applicableKeywords(schema, api, pointer);
+function schemaDocs(schema: unknown, context: ConversionContext, pointer: string): string[] {
+  const keywords = applicableKeywords(schema, context, pointer);
   const tags: string[] = [];
   if (typeof keywords["format"] === "string") {
     tags.push(`@format ${keywords["format"]}`);
@@ -422,18 +441,18 @@ function schemaDocs(schema: unknown, api: ResolvedApi, pointer: string): string[
  * have no keywords.
  *
  * @param schema The schema to read.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The applicable keywords and their values.
  * @throws Error If the schema is not an object or boolean.
  */
-function applicableKeywords(schema: unknown, api: ResolvedApi, pointer: string): Record<string, unknown> {
+function applicableKeywords(schema: unknown, context: ConversionContext, pointer: string): Record<string, unknown> {
   if (typeof schema === "boolean") {
     return {};
   }
 
   const schemaObject = expectRecord(schema, pointer);
-  const isReferenceObject = api.isOpenApi30 && Object.hasOwn(schemaObject, "$ref");
+  const isReferenceObject = context.isOpenApi30 && Object.hasOwn(schemaObject, "$ref");
   return isReferenceObject ? {$ref: schemaObject["$ref"]} : schemaObject;
 }
 
@@ -445,12 +464,12 @@ function applicableKeywords(schema: unknown, api: ResolvedApi, pointer: string):
  * Vendor extensions starting with `x-` are always allowed.
  *
  * @param schema The schema to check.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @throws Error If the schema uses an unsupported keyword.
  */
-function validateKeywords(schema: Record<string, unknown>, api: ResolvedApi, pointer: string): void {
-  const typeKeywords = api.isOpenApi30 ? OPENAPI_30_TYPE_KEYWORDS : JSON_SCHEMA_TYPE_KEYWORDS;
+function validateKeywords(schema: Record<string, unknown>, context: ConversionContext, pointer: string): void {
+  const typeKeywords = context.isOpenApi30 ? OPENAPI_30_TYPE_KEYWORDS : JSON_SCHEMA_TYPE_KEYWORDS;
   for (const keyword of Object.keys(schema)) {
     const isSupported = keyword.startsWith("x-") || typeKeywords.has(keyword) || ANNOTATION_KEYWORDS.has(keyword);
     if (!isSupported) {
@@ -460,21 +479,22 @@ function validateKeywords(schema: Record<string, unknown>, api: ResolvedApi, poi
 }
 
 /**
- * Convert a `$ref` value into a reference to the corresponding model type, by schema name.
+ * Convert a `$ref` value into a reference to the corresponding model type.
  *
  * @param ref The reference value.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the reference value.
- * @returns A reference to the named model type.
+ * @returns A reference to the model type, by type name.
  * @throws Error If the reference does not point to a schema in `components.schemas`.
  */
-function convertReference(ref: unknown, api: ResolvedApi, pointer: string): TypeNode {
+function convertReference(ref: unknown, context: ConversionContext, pointer: string): TypeNode {
   const schemaName = componentNameFromRef(ref, "schemas");
-  if (schemaName === undefined || !api.schemas.has(schemaName)) {
+  const typeName = schemaName === undefined ? undefined : context.typeNames.get(schemaName);
+  if (typeName === undefined) {
     throw new Error(`Reference ${JSON.stringify(ref)} does not match any schema at ${pointer}`);
   }
 
-  return reference(schemaName);
+  return reference(typeName);
 }
 
 /**
@@ -482,7 +502,7 @@ function convertReference(ref: unknown, api: ResolvedApi, pointer: string): Type
  *
  * @param schema The schema containing the keyword.
  * @param keyword The composition keyword.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The types of the subschemas, in order.
  * @throws Error If the keyword value is not a non-empty array.
@@ -490,7 +510,7 @@ function convertReference(ref: unknown, api: ResolvedApi, pointer: string): Type
 function convertMembers(
   schema: Record<string, unknown>,
   keyword: CompositionKeyword,
-  api: ResolvedApi,
+  context: ConversionContext,
   pointer: string,
 ): TypeNode[] {
   const membersPointer = `${pointer}/${keyword}`;
@@ -499,7 +519,7 @@ function convertMembers(
     throw new Error(`Expected a non-empty array of schemas at ${membersPointer}`);
   }
 
-  return members.map((member, index) => convertSchema(member, api, `${membersPointer}/${index}`));
+  return members.map((member, index) => convertSchema(member, context, `${membersPointer}/${index}`));
 }
 
 /**
@@ -547,18 +567,18 @@ function convertLiteral(value: unknown, pointer: string): TypeNode {
  * combined into a union.
  *
  * @param schema The schema to convert.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The TypeScript type described by the structural keywords.
  * @throws Error If no type is allowed or a declared type is unsupported.
  */
-function convertStructure(schema: Record<string, unknown>, api: ResolvedApi, pointer: string): TypeNode {
-  const types = readTypes(schema, api, pointer);
+function convertStructure(schema: Record<string, unknown>, context: ConversionContext, pointer: string): TypeNode {
+  const types = readTypes(schema, context, pointer);
   if (types.length === 0) {
     throw new Error(`Expected at least one type at ${pointer}/type`);
   }
 
-  return union(types.map((type) => convertType(type, schema, api, pointer)));
+  return union(types.map((type) => convertType(type, schema, context, pointer)));
 }
 
 /**
@@ -569,16 +589,16 @@ function convertStructure(schema: Record<string, unknown>, api: ResolvedApi, poi
  * schema defines `items`, and `object` if it defines any object keywords.
  *
  * @param schema The schema to inspect.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The allowed type names, which are not checked to be valid.
  * @throws Error If an OpenAPI 3.0 schema declares a list of types or the `null` type.
  */
-function readTypes(schema: Record<string, unknown>, api: ResolvedApi, pointer: string): readonly unknown[] {
+function readTypes(schema: Record<string, unknown>, context: ConversionContext, pointer: string): readonly unknown[] {
   const declared = schema["type"];
 
   // OpenAPI 3.0 allows a single type, and expresses `null` with the `nullable` keyword instead
-  if (api.isOpenApi30 && (Array.isArray(declared) || declared === "null")) {
+  if (context.isOpenApi30 && (Array.isArray(declared) || declared === "null")) {
     throw new Error(`Expected a single type other than "null" in OpenAPI 3.0 at ${pointer}/type`);
   }
 
@@ -607,12 +627,12 @@ function readTypes(schema: Record<string, unknown>, api: ResolvedApi, pointer: s
  *
  * @param type The JSON type name, such as `string` or `object`.
  * @param schema The schema declaring the type.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The TypeScript type for the JSON type.
  * @throws Error If the type name is not a JSON type.
  */
-function convertType(type: unknown, schema: Record<string, unknown>, api: ResolvedApi, pointer: string): TypeNode {
+function convertType(type: unknown, schema: Record<string, unknown>, context: ConversionContext, pointer: string): TypeNode {
   switch (type) {
     case "string":
       return STRING;
@@ -624,9 +644,9 @@ function convertType(type: unknown, schema: Record<string, unknown>, api: Resolv
     case "null":
       return NULL;
     case "array":
-      return arrayOf(convertItems(schema, api, pointer));
+      return arrayOf(convertItems(schema, context, pointer));
     case "object":
-      return convertObject(schema, api, pointer);
+      return convertObject(schema, context, pointer);
     default:
       throw new Error(`Unsupported schema type ${JSON.stringify(type)} at ${pointer}/type`);
   }
@@ -636,12 +656,12 @@ function convertType(type: unknown, schema: Record<string, unknown>, api: Resolv
  * Convert the `items` keyword of an array schema into the array element type.
  *
  * @param schema The array schema.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The element type, or `unknown` if `items` is missing.
  * @throws Error If `items` is a list of schemas, which describes a tuple.
  */
-function convertItems(schema: Record<string, unknown>, api: ResolvedApi, pointer: string): TypeNode {
+function convertItems(schema: Record<string, unknown>, context: ConversionContext, pointer: string): TypeNode {
   if (!Object.hasOwn(schema, "items")) {
     return UNKNOWN;
   }
@@ -651,7 +671,7 @@ function convertItems(schema: Record<string, unknown>, api: ResolvedApi, pointer
     throw new Error(`Tuple schemas are not supported at ${pointer}/items`);
   }
 
-  return convertSchema(items, api, `${pointer}/items`);
+  return convertSchema(items, context, `${pointer}/items`);
 }
 
 /**
@@ -663,29 +683,29 @@ function convertItems(schema: Record<string, unknown>, api: ResolvedApi, pointer
  * whether a property is optional.
  *
  * @param schema The object schema.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The object type.
  * @throws Error If `properties` or `required` is malformed or a property schema cannot be converted.
  */
-function convertObject(schema: Record<string, unknown>, api: ResolvedApi, pointer: string): TypeNode {
+function convertObject(schema: Record<string, unknown>, context: ConversionContext, pointer: string): TypeNode {
   const required = readRequired(schema, pointer);
   const propertiesPointer = `${pointer}/properties`;
   const definitions = optionalRecord(schema, "properties", pointer);
 
   const properties = Object.entries(definitions).map(([name, definition]) => {
     const propertyPointer = joinPointer(propertiesPointer, name);
-    const keywords = applicableKeywords(definition, api, propertyPointer);
+    const keywords = applicableKeywords(definition, context, propertyPointer);
     const isOneWay = keywords["readOnly"] === true || keywords["writeOnly"] === true;
     return property(
       name,
-      convertSchema(definition, api, propertyPointer),
+      convertSchema(definition, context, propertyPointer),
       !required.has(name) || isOneWay,
-      schemaDocs(definition, api, propertyPointer),
+      schemaDocs(definition, context, propertyPointer),
     );
   });
 
-  return objectOf(properties, convertIndexType(schema, properties.length > 0, api, pointer));
+  return objectOf(properties, convertIndexType(schema, properties.length > 0, context, pointer));
 }
 
 /**
@@ -718,7 +738,7 @@ function readRequired(schema: Record<string, unknown>, pointer: string): Set<str
  *
  * @param schema The object schema.
  * @param hasProperties Whether the schema declares any properties.
- * @param api The resolved document being converted.
+ * @param context The settings shared by the conversion of every schema.
  * @param pointer Location of the schema.
  * @returns The index signature value type, or `null` if the object has no index signature.
  * @throws Error If the `additionalProperties` schema cannot be converted.
@@ -726,7 +746,7 @@ function readRequired(schema: Record<string, unknown>, pointer: string): Set<str
 function convertIndexType(
   schema: Record<string, unknown>,
   hasProperties: boolean,
-  api: ResolvedApi,
+  context: ConversionContext,
   pointer: string,
 ): TypeNode | null {
   if (!Object.hasOwn(schema, "additionalProperties")) {
@@ -741,7 +761,7 @@ function convertIndexType(
   // Unlike other subschemas, `additionalProperties` may be `true` in every OpenAPI version
   const valueType = additionalProperties === true
     ? UNKNOWN
-    : convertSchema(additionalProperties, api, `${pointer}/additionalProperties`);
+    : convertSchema(additionalProperties, context, `${pointer}/additionalProperties`);
 
   // An index signature must accept the types of all declared properties, so a
   // specific value type can only be used when no properties are declared
@@ -786,49 +806,61 @@ function isOpenObject(node: TypeNode): boolean {
  * `type A = B | null` with `type B = A`. References inside object properties, index
  * signatures, and array elements are deferred by TypeScript and can safely form cycles.
  *
- * @param models The model declarations, named after their schemas.
+ * @param models The model declarations.
+ * @param typeNames Model type names keyed by schema name, used to report the cycle by schema name.
  * @throws Error If the references between model types form a cycle TypeScript rejects.
  */
-function checkReferenceCycles(models: readonly TypeDeclarationNode[]): void {
+function checkReferenceCycles(models: readonly TypeDeclarationNode[], typeNames: ReadonlyMap<string, string>): void {
+  const schemaNames = new Map([...typeNames].map(([schemaName, typeName]) => [typeName, schemaName]));
   const references = new Map(models.map((model) => [model.name, directReferences(model.type)]));
   const finished = new Set<string>();
+
   for (const model of models) {
-    visitReferences(model.name, references, [], finished);
+    const cycle = findCycle(model.name, references, [], finished);
+    if (cycle === undefined) {
+      continue;
+    }
+
+    const cycleSchemaNames = cycle.map((typeName) => schemaNames.get(typeName) ?? typeName);
+    const description = cycleSchemaNames.map((schemaName) => JSON.stringify(schemaName)).join(" -> ");
+    const pointer = joinPointer("#/components/schemas", cycleSchemaNames[0] ?? model.name);
+    throw new Error(`Schema references ${description} form a cycle without an object or array type at ${pointer}`);
   }
 }
 
 /**
  * Follow the direct references of a model type, depth first, looking for a cycle.
  *
- * @param name The schema name of the model type to visit.
- * @param references The direct references of each model type, keyed by schema name.
- * @param chain The schema names visited on the way to this model type.
- * @param finished Schema names whose references are already known to be free of cycles.
- * @throws Error If the model type is already part of the chain.
+ * @param name The type name of the model type to visit.
+ * @param references The direct references of each model type, keyed by type name.
+ * @param chain The type names visited on the way to this model type.
+ * @param finished Type names whose references are already known to be free of cycles.
+ * @returns The type names forming a cycle, starting and ending with the same name, or `undefined` if there is none.
  */
-function visitReferences(
+function findCycle(
   name: string,
   references: ReadonlyMap<string, readonly string[]>,
   chain: readonly string[],
   finished: Set<string>,
-): void {
+): readonly string[] | undefined {
   const cycleStart = chain.indexOf(name);
   if (cycleStart !== -1) {
-    const cycle = [...chain.slice(cycleStart), name].map((schemaName) => JSON.stringify(schemaName)).join(" -> ");
-    throw new Error(
-      `Schema references ${cycle} form a cycle without an object or array type at ${joinPointer("#/components/schemas", name)}`,
-    );
+    return [...chain.slice(cycleStart), name];
   }
 
   if (finished.has(name)) {
-    return;
+    return undefined;
   }
 
   for (const target of references.get(name) ?? []) {
-    visitReferences(target, references, [...chain, name], finished);
+    const cycle = findCycle(target, references, [...chain, name], finished);
+    if (cycle !== undefined) {
+      return cycle;
+    }
   }
 
   finished.add(name);
+  return undefined;
 }
 
 /**
@@ -857,11 +889,26 @@ function directReferences(node: TypeNode): string[] {
  * @param description A one sentence description of the extracted part.
  * @returns The helper declaration.
  */
-function operationPartHelper(name: string, key: string, description: string): SourceDeclarationNode {
+function operationPartHelper(name: GeneratedTypeName, key: string, description: string): SourceDeclarationNode {
   const source = [
     `export type ${name}<P extends EndpointPath, M extends HttpMethod> =`,
     `  M extends keyof ${ENDPOINTS_NAME}[P] ? (${ENDPOINTS_NAME}[P][M] extends { ${key}: infer T } ? T : never) : never;`,
   ].join("\n");
 
-  return sourceDeclaration(name, source, [description.replace(/\.$/, ", or `never` if the operation does not define it.")]);
+  return helperDeclaration(name, source, [description.replace(/\.$/, ", or `never` if the operation does not define it.")]);
+}
+
+/**
+ * Create a helper type declaration from fixed TypeScript source.
+ *
+ * The name must be listed in `GENERATED_TYPE_NAMES`, so `assignNames` keeps model types
+ * from using it.
+ *
+ * @param name The name of the helper type.
+ * @param source The TypeScript source of the declaration, including the `export` keyword.
+ * @param docs Lines of the documentation comment written above the declaration.
+ * @returns The helper declaration.
+ */
+function helperDeclaration(name: GeneratedTypeName, source: string, docs: readonly string[]): SourceDeclarationNode {
+  return sourceDeclaration(name, source, docs);
 }

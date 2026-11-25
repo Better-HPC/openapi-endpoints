@@ -1,12 +1,16 @@
 /** Resolution of an OpenAPI document into the parts that are converted to types. */
 
-import { type ComponentSection, expectRecord, type OpenApiDocument, optionalRecord } from "../openapi/parse.ts";
+import {
+  componentNameFromRef,
+  expectRecord,
+  joinPointer,
+  optionalRecord,
+} from "../helpers/pointers.ts";
+import type { ComponentSection, OpenApiDocument } from "../openapi/parse.ts";
 import {
   buildDocs,
-  componentNameFromRef,
   HTTP_METHODS,
   type HttpMethod,
-  joinPointer,
   type ResolvedApi,
   type ResolvedBody,
   type ResolvedContent,
@@ -15,7 +19,7 @@ import {
   type ResolvedPath,
   type ResolvedResponse,
   type SchemaSite,
-} from "./utils.ts";
+} from "../helpers/index.ts";
 
 /** Regex matching for status keys covering a range of status codes, such as `4XX`. */
 const STATUS_RANGE = /^[1-5]XX$/i;

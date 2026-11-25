@@ -1,42 +1,35 @@
 /** Assignment of TypeScript names to the model types of a generated module. */
 
-import {
-  arrayOf,
-  declaration,
-  joinPointer,
-  type ModuleNode,
-  objectOf,
-  property,
-  reference,
-  type TypeNode,
-} from "./utils.ts";
+import { joinPointer } from "../helpers/pointers.ts";
+import { GENERATED_TYPE_NAMES } from "../helpers/index.ts";
 
 /** Regex matching for runs of characters that separate words in a schema name. */
 const WORD_SEPARATORS = /[^A-Za-z0-9]+/;
 
+/** Names of generated types, which model types cannot use. */
+const GENERATED_NAMES: ReadonlySet<string> = new Set(GENERATED_TYPE_NAMES);
+
 /**
- * Give every model type in a module a valid TypeScript name.
+ * Choose a valid TypeScript name for the model type of every schema.
  *
- * Model types are renamed from their schema names, and references to them are updated
- * to match. An error is thrown if two schemas produce the same type name, or if a type
- * name conflicts with an endpoint declaration such as `Endpoints` or `HttpMethod`.
+ * An error is thrown if two schemas produce the same type name, or if a type name
+ * conflicts with a generated type such as `Endpoints` or `HttpMethod`.
  *
- * @param module The module, with model types named after their schemas.
- * @returns The module, with model types named for TypeScript.
+ * @param schemaNames The names of the schemas in `components.schemas`.
+ * @returns Model type names keyed by schema name.
  * @throws Error If a schema name cannot be converted or conflicts with another name.
  */
-export function assignNames(module: ModuleNode): ModuleNode {
-  const endpointNames = new Set(module.endpoints.map((endpoint) => endpoint.name));
+export function assignNames(schemaNames: Iterable<string>): ReadonlyMap<string, string> {
   const typeNames = new Map<string, string>();
   const schemaNamesByTypeName = new Map<string, string>();
 
-  for (const {name: schemaName} of module.models) {
+  for (const schemaName of schemaNames) {
     // Create type name
     const pointer = joinPointer("#/components/schemas", schemaName);
     const typeName = toIdentifier(schemaName, pointer);
 
-    // PascalCase names cannot be TypeScript keywords, but they can collide with endpoint declarations
-    if (endpointNames.has(typeName)) {
+    // PascalCase names cannot be TypeScript keywords, but they can collide with generated types
+    if (GENERATED_NAMES.has(typeName)) {
       throw new Error(`Schema name ${JSON.stringify(schemaName)} conflicts with the generated type ${JSON.stringify(typeName)} at ${pointer}`);
     }
 
@@ -53,18 +46,7 @@ export function assignNames(module: ModuleNode): ModuleNode {
     typeNames.set(schemaName, typeName);
   }
 
-  // Rename the models, then update the references to them in every declaration
-  return {
-    info: module.info,
-    models: module.models.map((model) => {
-      return declaration(typeNames.get(model.name) ?? model.name, renameReferences(model.type, typeNames), model.docs);
-    }),
-    endpoints: module.endpoints.map((endpoint) => {
-      return endpoint.kind === "type"
-        ? declaration(endpoint.name, renameReferences(endpoint.type, typeNames), endpoint.docs)
-        : endpoint;
-    }),
-  };
+  return typeNames;
 }
 
 /**
@@ -93,31 +75,4 @@ function toIdentifier(name: string, pointer: string): string {
 
   // Prefix leading digits with an underscore
   return /^\d/.test(identifier) ? `_${identifier}` : identifier;
-}
-
-/**
- * Replace the schema names in reference types with the corresponding type names.
- *
- * @param node The type to update.
- * @param typeNames Type names keyed by schema name.
- * @returns A copy of the type with every reference renamed.
- */
-function renameReferences(node: TypeNode, typeNames: ReadonlyMap<string, string>): TypeNode {
-  switch (node.kind) {
-    case "keyword":
-    case "literal":
-      return node;
-    case "reference":
-      return reference(typeNames.get(node.name) ?? node.name);
-    case "array":
-      return arrayOf(renameReferences(node.element, typeNames));
-    case "union":
-    case "intersection":
-      return {kind: node.kind, members: node.members.map((member) => renameReferences(member, typeNames))};
-    case "object":
-      return objectOf(
-        node.properties.map(({name, type, optional, docs}) => property(name, renameReferences(type, typeNames), optional, docs)),
-        node.indexType === null ? null : renameReferences(node.indexType, typeNames),
-      );
-  }
 }
