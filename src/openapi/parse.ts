@@ -1,6 +1,6 @@
 /** Parsing and validation for OpenAPI documents. */
 
-import { parse } from "yaml";
+import { type Document, isAlias, isScalar, parseDocument } from "yaml";
 
 /** Minor versions of the OpenAPI specification supported by this package. */
 const SUPPORTED_VERSIONS: ReadonlySet<string> = new Set(["3.0", "3.1", "3.2"]);
@@ -19,8 +19,8 @@ export interface OpenApiInfo {
   /** The title of the API. */
   readonly title: string;
 
-  /** The version of the API, which YAML documents may write as a number. */
-  readonly version: string | number;
+  /** The version of the API, exactly as written in the document. */
+  readonly version: string;
 }
 
 /** Reusable objects that other parts of an OpenAPI document can reference. */
@@ -66,7 +66,14 @@ export interface OpenApiDocument {
 export function parseOpenApiText(text: string): OpenApiDocument {
   let value: unknown;
   try {
-    value = parse(text);
+    const yamlDocument = parseDocument(text);
+    const [syntaxError] = yamlDocument.errors;
+    if (syntaxError !== undefined) {
+      throw syntaxError;
+    }
+
+    preserveVersionText(yamlDocument, text);
+    value = yamlDocument.toJS();
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`The document is not valid YAML or JSON: ${reason} at #`);
@@ -76,13 +83,31 @@ export function parseOpenApiText(text: string): OpenApiDocument {
 }
 
 /**
+ * Replace a numeric API version with the text it is written as.
+ *
+ * The specification requires `info.version` to be a string, but unquoted YAML values and
+ * JSON numbers such as `1.0` or `1.10` parse as numbers and lose their formatting. Reading
+ * the original text back keeps the version in the generated header exactly as written.
+ *
+ * @param yamlDocument The parsed YAML document, which is modified in place.
+ * @param text The text the YAML document was parsed from.
+ */
+function preserveVersionText(yamlDocument: Document, text: string): void {
+  const versionNode = yamlDocument.getIn(["info", "version"], true);
+  const node = isAlias(versionNode) ? versionNode.resolve(yamlDocument) : versionNode;
+  if (isScalar(node) && typeof node.value === "number" && node.range) {
+    node.value = text.slice(node.range[0], node.range[1]);
+  }
+}
+
+/**
  * Confirm a parsed file is a valid OpenAPI specification with a supported version.
  *
  * The following properties are checked:
  *
  * - The value is an object.
  * - The `openapi` property is a string whose major and minor version is supported.
- * - The `info` property is an object with a string `title` and a string or numeric `version`.
+ * - The `info` property is an object with a string `title` and a string `version`.
  * - The `paths` and `components` properties are objects, if present.
  * - The `components` sections read by the generator are objects, if present.
  *
@@ -106,9 +131,8 @@ function validateDocument(value: unknown): OpenApiDocument {
     throw new Error("Expected a string at #/info/title");
   }
 
-  // The specification requires a string, but unquoted YAML versions such as `1.0` parse as numbers
-  const apiVersion = info["version"];
-  if (typeof apiVersion !== "string" && typeof apiVersion !== "number") {
+  // Numeric versions are converted to their source text by `preserveVersionText`
+  if (typeof info["version"] !== "string") {
     throw new Error("Expected a string at #/info/version");
   }
 
