@@ -10,13 +10,13 @@
 import { CommanderError } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { createParser, parseArgs } from "./cli.ts";
-import { deriveEndpoints } from "./generation/endpoints.ts";
-import { deriveModels } from "./generation/models.ts";
-import { deriveModelNames } from "./generation/naming.ts";
+import { deriveDeclarations } from "./generation/declarations.ts";
+import { assignNames } from "./generation/naming.ts";
+import { renderModule } from "./generation/render.ts";
+import { resolveDocument } from "./generation/resolve.ts";
 import { parseOpenApiText } from "./openapi/parse.ts";
 import { readOpenApiSource } from "./openapi/read.ts";
 import { checkOutput, writeOutput } from "./rendering/output.ts";
-import { renderModule } from "./rendering/render.ts";
 
 /** Exit code for a successful run. */
 const EXIT_SUCCESS = 0;
@@ -42,13 +42,11 @@ export async function main(args: readonly string[]): Promise<number> {
     const openApiSource = await readOpenApiSource(parsedArgs.schema);
     const openApiSpec = parseOpenApiText(openApiSource.text);
 
-    // Derive TypeScript interfaces
-    const modelNames = deriveModelNames(openApiSpec);
-    const models = deriveModels(openApiSpec, modelNames);
-    const endpoints = deriveEndpoints(openApiSpec, modelNames);
-
-    // Render the declarations as TypeScript source
-    const code = renderModule(models, endpoints, openApiSpec.info, openApiSource.name);
+    // Derive TypeScript declarations and render the TS module
+    const api = resolveDocument(openApiSpec);
+    const declarations = deriveDeclarations(api);
+    const module = assignNames(declarations);
+    const code = renderModule(module, openApiSource.name);
 
     // Deliver the generated code
     if (parsedArgs.action === "check") {

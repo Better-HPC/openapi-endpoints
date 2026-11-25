@@ -1,6 +1,6 @@
 /** Rendering of syntax nodes as the source text of the generated module. */
 
-import type { DeclarationNode, LiteralValue, TypeDeclarationNode, TypeNode } from "../generation/utils.ts";
+import type { DeclarationNode, LiteralValue, ModuleNode, TypeDeclarationNode, TypeNode } from "./utils.ts";
 import type { OpenApiInfo } from "../openapi/parse.ts";
 
 /** Name of the generator, shown in the header comment of generated modules. */
@@ -19,24 +19,17 @@ const CANONICAL_INTEGER = /^(?:0|[1-9]\d*)$/;
  * Render the complete TypeScript module for an OpenAPI document.
  *
  * The module contains a header comment, the model types, and the endpoint types, in
- * that order. The model section is omitted if there are no models.
+ * that order.
  *
- * @param models The model type declarations.
- * @param endpoints The declarations of the endpoint map and its helper types.
- * @param info Metadata about the API, used for the title and version in the header comment.
+ * @param module The module, with names assigned to its model types.
  * @param sourceName Name of the source file shown in the header comment.
  * @returns The TypeScript source of the module.
  */
-export function renderModule(
-  models: readonly DeclarationNode[],
-  endpoints: readonly DeclarationNode[],
-  info: OpenApiInfo,
-  sourceName: string,
-): string {
+export function renderModule(module: ModuleNode, sourceName: string): string {
   const blocks = [
-    printHeader(info, sourceName),
-    ...(models.length > 0 ? models.map((model) => printDeclaration(model)) : []),
-    ...endpoints.map((endpoint) => printDeclaration(endpoint)),
+    printHeader(module.info, sourceName),
+    ...module.models.map((model) => printDeclaration(model)),
+    ...module.endpoints.map((endpoint) => printDeclaration(endpoint)),
   ];
 
   return `${blocks.join("\n\n")}\n`;
