@@ -158,7 +158,7 @@ function validateDocument(value: unknown): OpenApiDocument {
  * @returns The value, typed as a key/value object.
  * @throws Error If the value is an array, `null`, or not an object.
  */
-function expectRecord(value: unknown, pointer: string): Record<string, unknown> {
+export function expectRecord(value: unknown, pointer: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`Expected an object at ${pointer}`);
   }
@@ -179,6 +179,6 @@ function expectRecord(value: unknown, pointer: string): Record<string, unknown> 
  * @returns The property value, or an empty object if the property is missing.
  * @throws Error If the property is present but is not a key/value object.
  */
-function optionalRecord(parent: Record<string, unknown>, key: string, pointer: string): Record<string, unknown> {
+export function optionalRecord(parent: Record<string, unknown>, key: string, pointer: string): Record<string, unknown> {
   return Object.hasOwn(parent, key) ? expectRecord(parent[key], `${pointer}/${key}`) : {};
 }

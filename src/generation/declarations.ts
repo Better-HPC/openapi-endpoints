@@ -1,5 +1,6 @@
 /** Conversion of a resolved OpenAPI document into TypeScript declarations. */
 
+import { expectRecord, optionalRecord } from "../openapi/parse.ts";
 import {
   arrayOf,
   BOOLEAN,
@@ -27,6 +28,7 @@ import {
   sourceDeclaration,
   type SourceDeclarationNode,
   STRING,
+  type TypeDeclarationNode,
   type TypeNode,
   UNDEFINED,
   union,
@@ -186,12 +188,14 @@ const HELPER_DECLARATIONS: readonly SourceDeclarationNode[] = [
  *
  * @param api The resolved document.
  * @returns The declarations of the generated module.
- * @throws Error If a schema cannot be converted.
+ * @throws Error If a schema cannot be converted, or model types reference each other in a cycle TypeScript rejects.
  */
 export function deriveDeclarations(api: ResolvedApi): ModuleNode {
   const models = [...api.schemas].map(([schemaName, {schema, pointer}]) => {
-    return declaration(schemaName, convertSchema(schema, api, pointer), schemaDocs(schema, api));
+    return declaration(schemaName, convertSchema(schema, api, pointer), schemaDocs(schema, api, pointer));
   });
+
+  checkReferenceCycles(models);
 
   const paths = api.paths.map((path) => property(path.path, convertPath(path, api), false, path.docs));
   return {
@@ -329,7 +333,7 @@ function successResponse(responses: readonly PropertyNode[]): TypeNode {
  * @param api The resolved document being converted.
  * @param pointer Location of the schema.
  * @returns The TypeScript type for values matching the schema.
- * @throws Error If the schema uses an unsupported or malformed keyword.
+ * @throws Error If the schema is not an object or boolean, or uses an unsupported or malformed keyword.
  */
 function convertSchema(schema: unknown, api: ResolvedApi, pointer: string): TypeNode {
   // OpenAPI 3.1 introduced boolean schemas that accept any value or no value
@@ -341,7 +345,7 @@ function convertSchema(schema: unknown, api: ResolvedApi, pointer: string): Type
     return schema ? UNKNOWN : NEVER;
   }
 
-  const keywords = applicableKeywords(schema, api);
+  const keywords = applicableKeywords(schema, api, pointer);
   validateKeywords(keywords, api, pointer);
 
   // Collect references and compositions of other schemas
@@ -388,10 +392,12 @@ function convertSchema(schema: unknown, api: ResolvedApi, pointer: string): Type
  *
  * @param schema The schema to describe.
  * @param api The resolved document being converted.
+ * @param pointer Location of the schema.
  * @returns The documentation comment lines.
+ * @throws Error If the schema is not an object or boolean.
  */
-function schemaDocs(schema: unknown, api: ResolvedApi): string[] {
-  const keywords = applicableKeywords(schema, api);
+function schemaDocs(schema: unknown, api: ResolvedApi, pointer: string): string[] {
+  const keywords = applicableKeywords(schema, api, pointer);
   const tags: string[] = [];
   if (typeof keywords["format"] === "string") {
     tags.push(`@format ${keywords["format"]}`);
@@ -417,14 +423,16 @@ function schemaDocs(schema: unknown, api: ResolvedApi): string[] {
  *
  * @param schema The schema to read.
  * @param api The resolved document being converted.
+ * @param pointer Location of the schema.
  * @returns The applicable keywords and their values.
+ * @throws Error If the schema is not an object or boolean.
  */
-function applicableKeywords(schema: unknown, api: ResolvedApi): Record<string, unknown> {
+function applicableKeywords(schema: unknown, api: ResolvedApi, pointer: string): Record<string, unknown> {
   if (typeof schema === "boolean") {
     return {};
   }
 
-  const schemaObject = schema as Record<string, unknown>;
+  const schemaObject = expectRecord(schema, pointer);
   const isReferenceObject = api.isOpenApi30 && Object.hasOwn(schemaObject, "$ref");
   return isReferenceObject ? {$ref: schemaObject["$ref"]} : schemaObject;
 }
@@ -658,21 +666,22 @@ function convertItems(schema: Record<string, unknown>, api: ResolvedApi, pointer
  * @param api The resolved document being converted.
  * @param pointer Location of the schema.
  * @returns The object type.
- * @throws Error If `required` is malformed or a property schema cannot be converted.
+ * @throws Error If `properties` or `required` is malformed or a property schema cannot be converted.
  */
 function convertObject(schema: Record<string, unknown>, api: ResolvedApi, pointer: string): TypeNode {
   const required = readRequired(schema, pointer);
   const propertiesPointer = `${pointer}/properties`;
-  const definitions = (schema["properties"] ?? {}) as Record<string, unknown>;
+  const definitions = optionalRecord(schema, "properties", pointer);
 
   const properties = Object.entries(definitions).map(([name, definition]) => {
-    const keywords = applicableKeywords(definition, api);
+    const propertyPointer = joinPointer(propertiesPointer, name);
+    const keywords = applicableKeywords(definition, api, propertyPointer);
     const isOneWay = keywords["readOnly"] === true || keywords["writeOnly"] === true;
     return property(
       name,
-      convertSchema(definition, api, joinPointer(propertiesPointer, name)),
+      convertSchema(definition, api, propertyPointer),
       !required.has(name) || isOneWay,
-      schemaDocs(definition, api),
+      schemaDocs(definition, api, propertyPointer),
     );
   });
 
@@ -768,6 +777,76 @@ function isNullable(schema: Record<string, unknown>, pointer: string): boolean {
  */
 function isOpenObject(node: TypeNode): boolean {
   return node.kind === "object" && node.properties.length === 0 && node.indexType === UNKNOWN;
+}
+
+/**
+ * Confirm no model type refers back to itself except through an object or array type.
+ *
+ * TypeScript rejects type aliases that resolve to themselves, such as `type A = A` or
+ * `type A = B | null` with `type B = A`. References inside object properties, index
+ * signatures, and array elements are deferred by TypeScript and can safely form cycles.
+ *
+ * @param models The model declarations, named after their schemas.
+ * @throws Error If the references between model types form a cycle TypeScript rejects.
+ */
+function checkReferenceCycles(models: readonly TypeDeclarationNode[]): void {
+  const references = new Map(models.map((model) => [model.name, directReferences(model.type)]));
+  const finished = new Set<string>();
+  for (const model of models) {
+    visitReferences(model.name, references, [], finished);
+  }
+}
+
+/**
+ * Follow the direct references of a model type, depth first, looking for a cycle.
+ *
+ * @param name The schema name of the model type to visit.
+ * @param references The direct references of each model type, keyed by schema name.
+ * @param chain The schema names visited on the way to this model type.
+ * @param finished Schema names whose references are already known to be free of cycles.
+ * @throws Error If the model type is already part of the chain.
+ */
+function visitReferences(
+  name: string,
+  references: ReadonlyMap<string, readonly string[]>,
+  chain: readonly string[],
+  finished: Set<string>,
+): void {
+  const cycleStart = chain.indexOf(name);
+  if (cycleStart !== -1) {
+    const cycle = [...chain.slice(cycleStart), name].map((schemaName) => JSON.stringify(schemaName)).join(" -> ");
+    throw new Error(
+      `Schema references ${cycle} form a cycle without an object or array type at ${joinPointer("#/components/schemas", name)}`,
+    );
+  }
+
+  if (finished.has(name)) {
+    return;
+  }
+
+  for (const target of references.get(name) ?? []) {
+    visitReferences(target, references, [...chain, name], finished);
+  }
+
+  finished.add(name);
+}
+
+/**
+ * Return the names referenced by a type without passing through an object or array type.
+ *
+ * @param node The type to inspect.
+ * @returns The referenced names, in order.
+ */
+function directReferences(node: TypeNode): string[] {
+  switch (node.kind) {
+    case "reference":
+      return [node.name];
+    case "union":
+    case "intersection":
+      return node.members.flatMap((member) => directReferences(member));
+    default:
+      return [];
+  }
 }
 
 /**

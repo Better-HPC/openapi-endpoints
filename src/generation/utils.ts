@@ -3,7 +3,7 @@
 import type { OpenApiInfo } from "../openapi/parse.ts";
 
 /** HTTP methods that can define an operation on a path, in the order used by the OpenAPI specification. */
-export const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
+export const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace", "query"] as const;
 
 /** An HTTP method that can define an operation on a path. */
 export type HttpMethod = (typeof HTTP_METHODS)[number];
@@ -456,13 +456,16 @@ function isKeyword(node: TypeNode, name: KeywordName): boolean {
 /**
  * Remove structurally identical nodes, keeping the first occurrence of each.
  *
+ * Documentation comments do not change a type, so nodes that differ only in the docs
+ * of their properties are treated as identical, and the first node's docs are kept.
+ *
  * @param nodes The nodes to deduplicate.
  * @returns The unique nodes in their original order.
  */
 function deduplicate(nodes: readonly TypeNode[]): TypeNode[] {
   const seen = new Set<string>();
   return nodes.filter((node) => {
-    const key = JSON.stringify(node);
+    const key = JSON.stringify(node, ignoreDocs);
     if (seen.has(key)) {
       return false;
     }
@@ -470,4 +473,15 @@ function deduplicate(nodes: readonly TypeNode[]): TypeNode[] {
     seen.add(key);
     return true;
   });
+}
+
+/**
+ * Omit documentation from the JSON used to compare type nodes.
+ *
+ * @param key The property name being serialized.
+ * @param value The property value being serialized.
+ * @returns The value, or `undefined` to omit `docs` properties.
+ */
+function ignoreDocs(key: string, value: unknown): unknown {
+  return key === "docs" ? undefined : value;
 }

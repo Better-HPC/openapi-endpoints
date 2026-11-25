@@ -1,6 +1,6 @@
 /** Resolution of an OpenAPI document into the parts that are converted to types. */
 
-import type { ComponentSection, OpenApiDocument } from "../openapi/parse.ts";
+import { type ComponentSection, expectRecord, type OpenApiDocument, optionalRecord } from "../openapi/parse.ts";
 import {
   buildDocs,
   componentNameFromRef,
@@ -82,18 +82,24 @@ export function resolveDocument(openApiSpec: OpenApiDocument): ResolvedApi {
  * @param document The OpenAPI document containing the path item.
  * @param pointer Location of the path item.
  * @returns The path and its operations.
- * @throws Error If the path item is a reference or an operation cannot be resolved.
+ * @throws Error If the path item is not an object, is a reference, uses `additionalOperations`, or an operation cannot be resolved.
  */
 function resolvePath(path: string, value: unknown, document: OpenApiDocument, pointer: string): ResolvedPath {
-  const pathItem = value as Record<string, unknown>;
+  const pathItem = expectRecord(value, pointer);
   if (Object.hasOwn(pathItem, "$ref")) {
     throw new Error(`Path item references are not supported at ${pointer}/$ref`);
   }
 
+  // OpenAPI 3.2 operations for methods without a fixed field would need an open-ended method type
+  if (Object.hasOwn(pathItem, "additionalOperations")) {
+    throw new Error(`Additional operations are not supported at ${pointer}/additionalOperations`);
+  }
+
   const sharedParameters = readParameters(pathItem, document, pointer);
   const operations = HTTP_METHODS.filter((method) => Object.hasOwn(pathItem, method)).map((method) => {
-    const operation = pathItem[method] as Record<string, unknown>;
-    return resolveOperation(method, operation, sharedParameters, document, `${pointer}/${method}`);
+    const operationPointer = `${pointer}/${method}`;
+    const operation = expectRecord(pathItem[method], operationPointer);
+    return resolveOperation(method, operation, sharedParameters, document, operationPointer);
   });
 
   return {path, docs: buildDocs([pathItem["summary"], pathItem["description"]]), operations};
@@ -189,11 +195,16 @@ function mergeParameters(shared: readonly Parameter[], own: readonly Parameter[]
  * @param parameters The operation's parameters, in every location.
  * @param document The OpenAPI document containing the parameters.
  * @returns The path and query parameters, in their original order.
- * @throws Error If a parameter's media type reference cannot be resolved.
+ * @throws Error If a parameter is a query string parameter or its media type reference cannot be resolved.
  */
 function resolveParameters(parameters: readonly Parameter[], document: OpenApiDocument): ResolvedParameter[] {
   const resolved: ResolvedParameter[] = [];
   for (const {name, location, definition, pointer} of parameters) {
+    // OpenAPI 3.2 query string parameters replace the individual query parameters, so skipping them would be wrong
+    if (location === "querystring") {
+      throw new Error(`Query string parameters are not supported at ${pointer}/in`);
+    }
+
     // Header and cookie parameters are not part of the endpoint map
     if (location !== "path" && location !== "query") {
       continue;
@@ -219,7 +230,7 @@ function resolveParameters(parameters: readonly Parameter[], document: OpenApiDo
  * @param document The OpenAPI document containing the parameter.
  * @param pointer Location of the parameter object.
  * @returns The schema, or the empty schema if the parameter defines none.
- * @throws Error If the parameter's media type reference cannot be resolved.
+ * @throws Error If the parameter's content is malformed or its media type reference cannot be resolved.
  */
 function parameterSchema(definition: Record<string, unknown>, document: OpenApiDocument, pointer: string): SchemaSite {
   if (Object.hasOwn(definition, "schema")) {
@@ -227,7 +238,7 @@ function parameterSchema(definition: Record<string, unknown>, document: OpenApiD
   }
 
   // Parameters may describe their value with a single media type instead of a schema
-  const content = (definition["content"] ?? {}) as Record<string, unknown>;
+  const content = optionalRecord(definition, "content", pointer);
   const [mediaEntry] = Object.entries(content);
   if (mediaEntry === undefined) {
     return {schema: {}, pointer};
@@ -264,11 +275,11 @@ function resolveRequestBody(operation: Record<string, unknown>, document: OpenAp
  * @param document The OpenAPI document containing the operation.
  * @param pointer Location of the operation.
  * @returns The responses, sorted by status.
- * @throws Error If a response or one of its media types cannot be resolved.
+ * @throws Error If the responses are malformed or a response or one of its media types cannot be resolved.
  */
 function resolveResponses(operation: Record<string, unknown>, document: OpenApiDocument, pointer: string): ResolvedResponse[] {
   const responsesPointer = `${pointer}/responses`;
-  const responses = (operation["responses"] ?? {}) as Record<string, unknown>;
+  const responses = optionalRecord(operation, "responses", pointer);
 
   return Object.keys(responses).sort(compareStatuses).map((status) => {
     const response = resolveObject(responses[status], "responses", document, joinPointer(responsesPointer, status));
@@ -287,11 +298,11 @@ function resolveResponses(operation: Record<string, unknown>, document: OpenApiD
  * @param document The OpenAPI document containing the owner.
  * @param pointer Location of the owner.
  * @returns The schemas of the JSON media types, or the kind of content if none are JSON.
- * @throws Error If a JSON media type reference cannot be resolved.
+ * @throws Error If the content is malformed or a JSON media type reference cannot be resolved.
  */
 function resolveContent(owner: Record<string, unknown>, document: OpenApiDocument, pointer: string): ResolvedContent {
   const contentPointer = `${pointer}/content`;
-  const content = (owner["content"] ?? {}) as Record<string, unknown>;
+  const content = optionalRecord(owner, "content", pointer);
   const mediaTypes = Object.keys(content);
   if (mediaTypes.length === 0) {
     return {kind: "none"};
@@ -339,7 +350,7 @@ function mediaSchema(media: unknown, document: OpenApiDocument, pointer: string)
  * @param document The OpenAPI document containing the object.
  * @param pointer Location of the object.
  * @returns The resolved object and its location.
- * @throws Error If a reference does not match a component in `section`, or is circular.
+ * @throws Error If a value is not an object, or a reference does not match a component in `section` or is circular.
  */
 function resolveObject(
   value: unknown,
@@ -350,7 +361,7 @@ function resolveObject(
   const components = document.components?.[section] ?? {};
   const visited = new Set<string>();
 
-  let currentObject = value as Record<string, unknown>;
+  let currentObject = expectRecord(value, pointer);
   let currentPointer = pointer;
   while (Object.hasOwn(currentObject, "$ref")) {
     // Confirm the reference points to an existing component
@@ -368,7 +379,7 @@ function resolveObject(
 
     visited.add(name);
     currentPointer = joinPointer(`#/components/${section}`, name);
-    currentObject = components[name] as Record<string, unknown>;
+    currentObject = expectRecord(components[name], currentPointer);
   }
 
   return {value: currentObject, pointer: currentPointer};
