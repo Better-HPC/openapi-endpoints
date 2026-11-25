@@ -2,11 +2,14 @@
 
 import { parse } from "yaml";
 
-/** Regex matching for supported OpenAPI versions. */
-const SUPPORTED_VERSION = /^3\.[01](?:\.\d+)?$/;
+/** Minor versions of the OpenAPI specification supported by this package. */
+const SUPPORTED_VERSIONS: ReadonlySet<string> = new Set(["3.0", "3.1", "3.2"]);
+
+/** Regex matching an OpenAPI version and capturing its major and minor parts. */
+const VERSION_PATTERN = /^(\d+\.\d+)(?:\.\d+)?$/;
 
 /** Properties of the OpenAPI `components` field used by this package. */
-const COMPONENT_SECTIONS = ["parameters", "requestBodies", "responses", "schemas"] as const;
+const COMPONENT_SECTIONS = ["mediaTypes", "parameters", "requestBodies", "responses", "schemas"] as const;
 
 /** A property of the OpenAPI `components` field used by this package. */
 export type ComponentSection = (typeof COMPONENT_SECTIONS)[number];
@@ -18,13 +21,13 @@ export interface OpenApiInfo {
 
   /** The version of the API, which YAML documents may write as a number. */
   readonly version: string | number;
-
-  /** Any other undeclared properties. */
-  readonly [key: string]: unknown;
 }
 
 /** Reusable objects that other parts of an OpenAPI document can reference. */
 export interface OpenApiComponents {
+  /** Reusable media type objects, keyed by name (OpenAPI 3.2 and later). */
+  readonly mediaTypes?: Record<string, unknown>;
+
   /** Reusable parameter objects, keyed by name. */
   readonly parameters?: Record<string, unknown>;
 
@@ -36,12 +39,9 @@ export interface OpenApiComponents {
 
   /** Reusable schema objects, keyed by name. */
   readonly schemas?: Record<string, unknown>;
-
-  /** Any other undeclared properties. */
-  readonly [key: string]: unknown;
 }
 
-/** A parsed OpenAPI document. */
+/** A parsed OpenAPI document, limited to the fields used by this package. */
 export interface OpenApiDocument {
   /** The version of the OpenAPI specification used by the document. */
   readonly openapi: string;
@@ -49,29 +49,11 @@ export interface OpenApiDocument {
   /** Metadata about the API, such as its title and version. */
   readonly info: OpenApiInfo;
 
-  /** The default JSON Schema dialect for schemas in the document (OpenAPI 3.1 only). */
-  readonly jsonSchemaDialect?: unknown;
-
   /** Operations available on each path, keyed by path template. */
   readonly paths?: Record<string, unknown>;
 
-  /** Requests the API may send to the client, keyed by name (OpenAPI 3.1 only). */
-  readonly webhooks?: unknown;
-
   /** Reusable objects that other parts of the document can reference. */
   readonly components?: OpenApiComponents;
-
-  /** Security requirements that apply to every operation by default. */
-  readonly security?: unknown;
-
-  /** Tags used to group operations, with additional metadata. */
-  readonly tags?: unknown;
-
-  /** A link to external documentation for the API. */
-  readonly externalDocs?: unknown;
-
-  /** Any other undeclared properties. */
-  readonly [key: string]: unknown;
 }
 
 /**
@@ -99,7 +81,7 @@ export function parseOpenApiText(text: string): OpenApiDocument {
  * The following properties are checked:
  *
  * - The value is an object.
- * - The `openapi` property is a string matching a supported version.
+ * - The `openapi` property is a string whose major and minor version is supported.
  * - The `info` property is an object with a string `title` and a string or numeric `version`.
  * - The `paths` and `components` properties are objects, if present.
  * - The `components` sections read by the generator are objects, if present.
@@ -113,7 +95,8 @@ function validateDocument(value: unknown): OpenApiDocument {
 
   // Confirm the specification version is supported
   const version = document["openapi"];
-  if (typeof version !== "string" || !SUPPORTED_VERSION.test(version)) {
+  const minorVersion = typeof version === "string" ? VERSION_PATTERN.exec(version)?.[1] : undefined;
+  if (minorVersion === undefined || !SUPPORTED_VERSIONS.has(minorVersion)) {
     throw new Error("The provided OpenAPI version is not supported at #/openapi");
   }
 
@@ -136,7 +119,7 @@ function validateDocument(value: unknown): OpenApiDocument {
     optionalRecord(components, section, "#/components");
   }
 
-  return document as OpenApiDocument;
+  return value as OpenApiDocument;
 }
 
 /**
