@@ -7,13 +7,15 @@
  * step are handled here to determine the final exit code.
  */
 
-import { parseArguments } from "./cli.ts";
+import { CommanderError } from "commander";
+import pkg from "../package.json" with { type: "json" };
+import { createParser, parseArgs } from "./cli.ts";
 import { deriveEndpoints } from "./generation/endpoints.ts";
 import { deriveModels } from "./generation/models.ts";
 import { deriveModelNames } from "./generation/naming.ts";
 import { parseOpenApiText } from "./openapi/parse.ts";
 import { readOpenApiSource } from "./openapi/read.ts";
-import { checkOutput, type OutputStreams, reportError, writeOutput } from "./rendering/output.ts";
+import { checkOutput, type OutputStreams, writeOutput } from "./rendering/output.ts";
 import { renderModule } from "./rendering/render.ts";
 
 /** Exit code for a successful run. */
@@ -30,9 +32,12 @@ const EXIT_FAILURE = 1;
  * @returns A promise for the process exit code.
  */
 export async function main(args: readonly string[], streams: OutputStreams = process): Promise<number> {
-  const parsedArgs = parseArguments(args);
+  const parser = createParser(pkg.version);
 
   try {
+    // Parse the raw command line arguments
+    const parsedArgs = parseArgs(parser, args);
+
     // Fetch and parse the openapi specification
     const openApiSource = await readOpenApiSource(parsedArgs.schema);
     const openApiSpec = parseOpenApiText(openApiSource.text);
@@ -55,8 +60,10 @@ export async function main(args: readonly string[], streams: OutputStreams = pro
     return EXIT_SUCCESS;
 
   } catch (error) {
-    reportError(error, streams);
-    return EXIT_FAILURE;
+    const message = error instanceof Error ? error.message : String(error);
+    const errorCode = error instanceof CommanderError ? error.exitCode : EXIT_FAILURE;
+    parser.error(message);
+    return errorCode;
   }
 }
 
