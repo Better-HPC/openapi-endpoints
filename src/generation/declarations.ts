@@ -6,13 +6,12 @@ import {
   joinPointer,
   optionalRecord,
 } from "../helpers/pointers.ts";
+import { buildDocs } from "../helpers/docstring.ts";
 import {
   arrayOf,
   BOOLEAN,
-  buildDocs,
   declaration,
   type GeneratedTypeName,
-  HTTP_METHODS,
   intersection,
   literal,
   type ModuleNode,
@@ -23,12 +22,6 @@ import {
   property,
   type PropertyNode,
   reference,
-  type ResolvedApi,
-  type ResolvedBody,
-  type ResolvedContent,
-  type ResolvedOperation,
-  type ResolvedParameter,
-  type ResolvedPath,
   sourceDeclaration,
   type SourceDeclarationNode,
   STRING,
@@ -38,7 +31,16 @@ import {
   union,
   UNKNOWN,
   VOID,
-} from "../helpers/index.ts";
+} from "../helpers/nodes.ts";
+import {
+  HTTP_METHODS,
+  type ResolvedApi,
+  type ResolvedBody,
+  type ResolvedContent,
+  type ResolvedOperation,
+  type ResolvedParameter,
+  type ResolvedPath,
+} from "../helpers/resolved.ts";
 
 /** Schema keywords that determine the generated type in every supported OpenAPI version. */
 const SHARED_TYPE_KEYWORDS = [

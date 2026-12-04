@@ -1,13 +1,7 @@
 /** Rendering of syntax nodes as the source text of the generated module. */
 
+import type { DeclarationNode, LiteralValue, ModuleNode, TypeDeclarationNode, TypeNode, } from "../helpers/nodes.ts";
 import type { OpenApiInfo } from "../openapi/parse.ts";
-import type {
-  DeclarationNode,
-  LiteralValue,
-  ModuleNode,
-  TypeDeclarationNode,
-  TypeNode,
-} from "../helpers/index.ts";
 
 /** Name of the generator, shown in the header comment of generated modules. */
 const GENERATOR_NAME = "openapi-endpoints";

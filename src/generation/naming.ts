@@ -1,7 +1,7 @@
 /** Assignment of TypeScript names to the model types of a generated module. */
 
+import { GENERATED_TYPE_NAMES } from "../helpers/nodes.ts";
 import { joinPointer } from "../helpers/pointers.ts";
-import { GENERATED_TYPE_NAMES } from "../helpers/index.ts";
 
 /** Regex pattern for characters that separate words in a schema name. */
 const WORD_SEPARATORS = /[^A-Za-z0-9]+/;
