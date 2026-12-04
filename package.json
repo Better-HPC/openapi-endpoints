@@ -21,10 +21,10 @@
   },
   "scripts": {
     "build": "tsc --project tsconfig.build.json",
-    "typecheck": "tsc --project tsconfig.json",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test": "vitest run --config ./vitest.config.ts",
+    "test:coverage": "vitest run --coverage --config ./vitest.config.ts",
+    "typecheck": "tsc --project tsconfig.json"
   },
   "dependencies": {
     "commander": "^15.0.0",
