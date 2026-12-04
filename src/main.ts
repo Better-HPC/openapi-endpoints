@@ -16,6 +16,7 @@ import { renderModule } from "./generation/render.ts";
 import { resolveDocument } from "./generation/resolve.ts";
 import { parseOpenApiText } from "./openapi/parse.ts";
 import { readOpenApiSource } from "./openapi/read.ts";
+import { validateOpenApiDocument } from "./openapi/validate.ts";
 import { checkOutput, writeOutput } from "./output.ts";
 
 /** Exit code for a successful run. */
@@ -37,9 +38,10 @@ export async function main(args: readonly string[]): Promise<number> {
     // Parse the raw command line arguments
     const parsedArgs = parseArgs(parser, args);
 
-    // Fetch and parse the openapi specification
+    // Fetch, parse, and validate the openapi specification
     const openApiSource = await readOpenApiSource(parsedArgs.schema);
-    const openApiSpec = parseOpenApiText(openApiSource.text);
+    const unvalidatedSpec = parseOpenApiText(openApiSource.text);
+    const openApiSpec = validateOpenApiDocument(unvalidatedSpec);
 
     // Name the model types, derive TypeScript declarations, and render the TS module
     const api = resolveDocument(openApiSpec);
@@ -67,5 +69,3 @@ export async function main(args: readonly string[]): Promise<number> {
     return EXIT_FAILURE;
   }
 }
-
-

@@ -1,16 +1,9 @@
-/** Parsing and validation for OpenAPI documents. */
+/** Parsing of OpenAPI documents from YAML or JSON text. */
 
 import { type Document, isAlias, isScalar, parseDocument } from "yaml";
-import { expectRecord, optionalRecord } from "../helpers/pointers.ts";
-
-/** Minor versions of the OpenAPI specification supported by this package. */
-const SUPPORTED_VERSIONS: ReadonlySet<string> = new Set(["3.0", "3.1", "3.2"]);
-
-/** Regex matching an OpenAPI version and capturing its major and minor parts. */
-const VERSION_PATTERN = /^(\d+\.\d+)(?:\.\d+)?$/;
 
 /** Properties of the OpenAPI `components` field used by this package. */
-const COMPONENT_SECTIONS = ["mediaTypes", "parameters", "requestBodies", "responses", "schemas"] as const;
+export const COMPONENT_SECTIONS = ["mediaTypes", "parameters", "requestBodies", "responses", "schemas"] as const;
 
 /** A property of the OpenAPI `components` field used by this package. */
 export type ComponentSection = (typeof COMPONENT_SECTIONS)[number];
@@ -60,27 +53,22 @@ export interface OpenApiDocument {
 /**
  * Parse the YAML or JSON text from an OpenAPI specification.
  *
+ * The result is only checked for valid YAML or JSON syntax. Pass it to
+ * `validateOpenApiDocument` to confirm it is a supported OpenAPI document.
+ *
  * @param text The text of an OpenAPI specification.
- * @returns The parsed and validated content.
- * @throws Error If the input cannot be parsed or is not a supported OpenAPI document.
+ * @returns The parsed value, which has not been validated.
+ * @throws Error If the input cannot be parsed.
  */
-export function parseOpenApiText(text: string): OpenApiDocument {
-  let value: unknown;
-  try {
-    const yamlDocument = parseDocument(text);
-    const [syntaxError] = yamlDocument.errors;
-    if (syntaxError !== undefined) {
-      throw syntaxError;
-    }
-
-    preserveVersionText(yamlDocument, text);
-    value = yamlDocument.toJS();
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`The document is not valid YAML or JSON: ${reason} at #`);
+export function parseOpenApiText(text: string): unknown {
+  const yamlDocument = parseDocument(text);
+  const [syntaxError] = yamlDocument.errors;
+  if (syntaxError !== undefined) {
+    throw new Error(`The document is not valid YAML or JSON: ${syntaxError.message} at #`);
   }
 
-  return validateDocument(value);
+  preserveVersionText(yamlDocument, text);
+  return yamlDocument.toJS();
 }
 
 /**
@@ -99,50 +87,4 @@ function preserveVersionText(yamlDocument: Document, text: string): void {
   if (isScalar(node) && typeof node.value === "number" && node.range) {
     node.value = text.slice(node.range[0], node.range[1]);
   }
-}
-
-/**
- * Confirm a parsed file is a valid OpenAPI specification with a supported version.
- *
- * The following properties are checked:
- *
- * - The value is an object.
- * - The `openapi` property is a string whose major and minor version is supported.
- * - The `info` property is an object with a string `title` and a string `version`.
- * - The `paths` and `components` properties are objects, if present.
- * - The `components` sections read by the generator are objects, if present.
- *
- * @param value The value parsed from the document text.
- * @returns The input value, typed as an OpenAPI document.
- * @throws Error If the value is not a valid OpenAPI specification.
- */
-function validateDocument(value: unknown): OpenApiDocument {
-  const document = expectRecord(value, "#");
-
-  // Confirm the specification version is supported
-  const version = document["openapi"];
-  const minorVersion = typeof version === "string" ? VERSION_PATTERN.exec(version)?.[1] : undefined;
-  if (minorVersion === undefined || !SUPPORTED_VERSIONS.has(minorVersion)) {
-    throw new Error("The provided OpenAPI version is not supported at #/openapi");
-  }
-
-  // Confirm the API metadata shown in the generated header
-  const info = expectRecord(document["info"], "#/info");
-  if (typeof info["title"] !== "string") {
-    throw new Error("Expected a string at #/info/title");
-  }
-
-  // Numeric versions are converted to their source text by `preserveVersionText`
-  if (typeof info["version"] !== "string") {
-    throw new Error("Expected a string at #/info/version");
-  }
-
-  // Confirm the sections iterated over by the conversion steps are objects
-  optionalRecord(document, "paths", "#");
-  const components = optionalRecord(document, "components", "#");
-  for (const section of COMPONENT_SECTIONS) {
-    optionalRecord(components, section, "#/components");
-  }
-
-  return value as OpenApiDocument;
 }

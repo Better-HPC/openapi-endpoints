@@ -1,5 +1,5 @@
 /**
- * Helpers for locating and reading values in an OpenAPI document.
+ * Helpers for locating and reading values in a JSON document.
  *
  * Every value read from a document is tracked by its JSON pointer, so problems can be
  * reported at the exact location they occur. These helpers build and decode those
