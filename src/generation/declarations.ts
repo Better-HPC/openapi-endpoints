@@ -125,7 +125,7 @@ const ENDPOINTS_DOCS = [
   "Responses without content are `void`, and optional request bodies also accept `undefined`.",
 ];
 
-/** Regex matching for the status keys of successful responses, such as `200` or `2XX`. */
+/** Regex pattern for the status keys of successful responses, such as `200` or `2XX`. */
 const SUCCESS_STATUS = /^2(?:\d\d|XX)$/i;
 
 /**

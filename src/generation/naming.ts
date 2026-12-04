@@ -3,7 +3,7 @@
 import { joinPointer } from "../helpers/pointers.ts";
 import { GENERATED_TYPE_NAMES } from "../helpers/index.ts";
 
-/** Regex matching for runs of characters that separate words in a schema name. */
+/** Regex pattern for characters that separate words in a schema name. */
 const WORD_SEPARATORS = /[^A-Za-z0-9]+/;
 
 /** Names of generated types, which model types cannot use. */

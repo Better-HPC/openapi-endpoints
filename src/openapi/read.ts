@@ -72,7 +72,7 @@ async function fetchRemoteFile(url: URL): Promise<FileContent> {
 
   try {
     response = await fetch(url, {signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)});
-  } catch (error) {
+  } catch {
     throw new Error(`Could not download ${url.href}: Connection failed.`);
   }
 

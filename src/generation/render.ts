@@ -15,10 +15,10 @@ const GENERATOR_NAME = "openapi-endpoints";
 /** Indentation used for each nesting level of generated code. */
 const INDENT = "  ";
 
-/** Regex matching for property names that can be written without quotes. */
+/** Regex pattern for property names that can be written without quotes. */
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
-/** Regex matching for canonical non-negative integers, which can be written as unquoted property names. */
+/** Regex pattern for canonical non-negative integers, which can be written as unquoted property names. */
 const CANONICAL_INTEGER = /^(?:0|[1-9]\d*)$/;
 
 /**

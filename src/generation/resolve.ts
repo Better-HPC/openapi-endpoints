@@ -21,7 +21,7 @@ import {
   type SchemaSite,
 } from "../helpers/index.ts";
 
-/** Regex matching for status keys covering a range of status codes, such as `4XX`. */
+/** Regex pattern for status keys covering a range of status codes, such as `4XX`. */
 const STATUS_RANGE = /^[1-5]XX$/i;
 
 /** A property of the OpenAPI `components` field whose objects are found by following references. */
