@@ -21,18 +21,20 @@
   },
   "scripts": {
     "build": "tsc --project tsconfig.build.json",
-    "typecheck": "tsc --project tsconfig.json",
-    "test": "node --test \"test/**/*.test.ts\"",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test": "vitest run --config ./vitest.config.ts",
+    "test:coverage": "vitest run --coverage --config ./vitest.config.ts",
+    "typecheck": "tsc --project tsconfig.json"
   },
   "dependencies": {
     "commander": "^15.0.0",
-    "vitest": "^5.1.2",
     "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@commander-js/extra-typings": "^15.1.0",
     "@types/node": "^22.0.0",
-    "typescript": "^7.0.2"
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }
