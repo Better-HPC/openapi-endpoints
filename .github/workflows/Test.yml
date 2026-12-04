@@ -31,20 +31,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Mirrors `npm test`, adding an LCOV report alongside the console output
       - name: Run tests with coverage
-        run: |
-          node --test \
-            --experimental-test-coverage \
-            --test-coverage-exclude="test/**" \
-            --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=lcov --test-reporter-destination=lcov.info \
-            "test/**/*.test.ts"
+        run: npm run test:coverage
 
       - name: Report partial coverage results
         if: github.event_name != 'release'
         shell: bash
-        run: bash <(curl -Ls https://coverage.codacy.com/get.sh) report --partial -l TypeScript -r lcov.info
+        run: bash <(curl -Ls https://coverage.codacy.com/get.sh) report --partial -l TypeScript -r coverage/lcov.info
         env:
           CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
 

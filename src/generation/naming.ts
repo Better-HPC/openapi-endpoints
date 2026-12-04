@@ -1,54 +1,36 @@
-/** Name generation for the model types declared for OpenAPI schemas. */
+/** Assignment of TypeScript names to the model types of a generated module. */
 
-import type { OpenApiDocument } from "../openapi/parse.ts";
-import { ENDPOINT_TYPE_NAMES } from "./endpoints.ts";
+import { GENERATED_TYPE_NAMES } from "../helpers/nodes.ts";
+import { joinPointer } from "../helpers/pointers.ts";
 
-/** Maps OpenAPI schema names to TypeScript names. */
-export type ModelNameMap = ReadonlyMap<string, string>;
+/** Regex pattern for characters that separate words in a schema name. */
+const WORD_SEPARATORS = /[^A-Za-z0-9]+/;
 
-/** Regex matching for valid TypeScript identifiers. */
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-/** Regex matching for characters that cannot appear in TypeScript identifiers. */
-const NON_IDENTIFIER_CHARACTERS = /[^A-Za-z0-9_$]+/;
-
-/** Reserved names that cannot be used for TypeScript types and interfaces. */
-const RESERVED_TYPE_NAMES: ReadonlySet<string> = new Set([
-  // Reserved words
-  "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
-  "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function",
-  "if", "implements", "import", "in", "instanceof", "interface", "let", "new", "null", "package",
-  "private", "protected", "public", "return", "static", "super", "switch", "this", "throw",
-  "true", "try", "typeof", "var", "void", "while", "with", "yield",
-
-  // Predefined types
-  "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "undefined", "unknown",
-]);
+/** Names of generated types, which model types cannot use. */
+const GENERATED_NAMES: ReadonlySet<string> = new Set(GENERATED_TYPE_NAMES);
 
 /**
- * Derive a valid TypeScript type name for every schema in an OpenAPI specification.
+ * Choose a valid TypeScript name for the model type of every schema.
  *
- * Schemas are read from the `components.schemas` field of the specification. An
- * error is thrown if two schemas produce the same type name, or if a type name
- * conflicts with a TypeScript keyword, a built-in type, or one of the types declared
- * by `generation/endpoints.ts`.
+ * An error is thrown if two schemas produce the same type name, or if a type name
+ * conflicts with a generated type such as `Endpoints` or `HttpMethod`.
  *
- * @param openApiSpec The parsed OpenAPI specification.
- * @returns A mapping from schema name to type name.
+ * @param schemaNames The names of the schemas in `components.schemas`.
+ * @returns Model type names keyed by schema name.
  * @throws Error If a schema name cannot be converted or conflicts with another name.
  */
-export function deriveModelNames(openApiSpec: OpenApiDocument): ModelNameMap {
+export function assignNames(schemaNames: Iterable<string>): ReadonlyMap<string, string> {
   const typeNames = new Map<string, string>();
   const schemaNamesByTypeName = new Map<string, string>();
 
-  for (const schemaName of Object.keys(openApiSpec.components?.schemas ?? {}).sort()) {
+  for (const schemaName of schemaNames) {
     // Create type name
-    const pointer = `#/components/schemas/${schemaName}`;
+    const pointer = joinPointer("#/components/schemas", schemaName);
     const typeName = toIdentifier(schemaName, pointer);
 
-    // Ensure type name does not conflict with reserved names
-    if (RESERVED_TYPE_NAMES.has(typeName) || ENDPOINT_TYPE_NAMES.has(typeName)) {
-      throw new Error(`Schema name ${JSON.stringify(schemaName)} conflicts with a reserved type name at ${pointer}`);
+    // PascalCase names cannot be TypeScript keywords, but they can collide with generated types
+    if (GENERATED_NAMES.has(typeName)) {
+      throw new Error(`Schema name ${JSON.stringify(schemaName)} conflicts with the generated type ${JSON.stringify(typeName)} at ${pointer}`);
     }
 
     // Ensure type name is not a duplicate
@@ -70,8 +52,10 @@ export function deriveModelNames(openApiSpec: OpenApiDocument): ModelNameMap {
 /**
  * Convert an OpenAPI schema name into a valid TypeScript identifier.
  *
- * Valid identifiers are returned unchanged. Other names are split on invalid characters
- * and joined in PascalCase, with an underscore prefix if the result starts with a digit.
+ * Names are split into words on any character other than an ASCII letter or digit,
+ * including `_` and `$`, and the words are joined in PascalCase. The rest of each word
+ * keeps its original casing, so acronyms such as `HTTPError` are preserved. The result
+ * is prefixed with an underscore if it starts with a digit.
  *
  * @param name The OpenAPI schema name.
  * @param pointer Location of the schema in the document.
@@ -79,13 +63,8 @@ export function deriveModelNames(openApiSpec: OpenApiDocument): ModelNameMap {
  * @throws Error If the name contains no characters usable in an identifier.
  */
 function toIdentifier(name: string, pointer: string): string {
-  if (IDENTIFIER.test(name)) {
-    return name;
-  }
-
-  // Convert names with invalid characters to PascalCase
   const identifier = name
-    .split(NON_IDENTIFIER_CHARACTERS)
+    .split(WORD_SEPARATORS)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join("");
 

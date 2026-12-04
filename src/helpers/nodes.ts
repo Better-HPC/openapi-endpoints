@@ -1,7 +1,33 @@
-/** Syntax nodes and constructors for the TypeScript types built during code generation. */
+/**
+ * Syntax nodes describing the generated TypeScript module, passed from derivation to rendering.
+ *
+ * `deriveDeclarations` builds a module node from the resolved document, and `renderModule`
+ * prints it as source text. The union and intersection constructors simplify their members
+ * as they are built, so derivation can combine types freely and still produce clean output.
+ */
+
+import type { OpenApiInfo } from "../openapi/parse.ts";
+
+/** Names of the endpoint map and helper types declared in every generated module. */
+export const GENERATED_TYPE_NAMES = [
+  "Endpoints",
+  "HttpMethod",
+  "EndpointPath",
+  "EndpointMethod",
+  "EndpointPathsWith",
+  "EndpointOperation",
+  "EndpointPathParams",
+  "EndpointQueryParams",
+  "EndpointRequestBody",
+  "EndpointResponse",
+  "EndpointStatusResponse",
+] as const;
+
+/** The name of a type declared in every generated module. */
+export type GeneratedTypeName = (typeof GENERATED_TYPE_NAMES)[number];
 
 /** A TypeScript keyword type used in generated code. */
-export type KeywordName = "boolean" | "never" | "null" | "number" | "string" | "unknown" | "void";
+export type KeywordName = "boolean" | "never" | "null" | "number" | "string" | "undefined" | "unknown" | "void";
 
 /** A value that can be written as a TypeScript literal type. */
 export type LiteralValue = string | number | boolean;
@@ -54,21 +80,32 @@ export interface SourceDeclarationNode {
 /** A named type exported by the generated module. */
 export type DeclarationNode = TypeDeclarationNode | SourceDeclarationNode;
 
+/** A generated module, made of model types followed by the endpoint map and its helper types. */
+export interface ModuleNode {
+  /** Metadata about the API, shown in the header comment. */
+  readonly info: OpenApiInfo;
+
+  /** The model types, one per schema in `components.schemas`. */
+  readonly models: readonly TypeDeclarationNode[];
+
+  /** The endpoint map and its helper types, whose names are fixed. */
+  readonly endpoints: readonly DeclarationNode[];
+}
+
 /**
  * A TypeScript type expression.
  *
- * Nodes are built by `deriveModels` and `deriveEndpoints`, and printed by `renderModule`
- * in `rendering/render.ts`. They are never modified after they are created, so the same
- * node can be shared.
+ * Nodes are built by `deriveDeclarations` and printed by `renderModule`. They are never
+ * modified after they are created, so the same node can be shared.
  */
 export type TypeNode =
-  | {readonly kind: "keyword"; readonly name: KeywordName}
-  | {readonly kind: "literal"; readonly value: LiteralValue}
-  | {readonly kind: "reference"; readonly name: string}
-  | {readonly kind: "array"; readonly element: TypeNode}
-  | {readonly kind: "union"; readonly members: readonly TypeNode[]}
-  | {readonly kind: "intersection"; readonly members: readonly TypeNode[]}
-  | {readonly kind: "object"; readonly properties: readonly PropertyNode[]; readonly indexType: TypeNode | null};
+  | { readonly kind: "keyword"; readonly name: KeywordName }
+  | { readonly kind: "literal"; readonly value: LiteralValue }
+  | { readonly kind: "reference"; readonly name: string }
+  | { readonly kind: "array"; readonly element: TypeNode }
+  | { readonly kind: "union"; readonly members: readonly TypeNode[] }
+  | { readonly kind: "intersection"; readonly members: readonly TypeNode[] }
+  | { readonly kind: "object"; readonly properties: readonly PropertyNode[]; readonly indexType: TypeNode | null };
 
 /** The `boolean` type. */
 export const BOOLEAN = keyword("boolean");
@@ -84,6 +121,9 @@ export const NUMBER = keyword("number");
 
 /** The `string` type. */
 export const STRING = keyword("string");
+
+/** The `undefined` type, used for optional request bodies. */
+export const UNDEFINED = keyword("undefined");
 
 /** The `unknown` type, which accepts any value. */
 export const UNKNOWN = keyword("unknown");
@@ -228,40 +268,6 @@ export function intersection(members: readonly TypeNode[]): TypeNode {
 }
 
 /**
- * Combine descriptive text and tags into the lines of a documentation comment.
- *
- * Text values that are not strings, are blank, or repeat an earlier value are skipped.
- * Each remaining text and the block of tags are separated by a blank line.
- *
- * @param texts Candidate descriptions, such as a summary followed by a longer description.
- * @param tags Documentation tags, such as `@deprecated`.
- * @returns The lines of the documentation comment.
- */
-export function buildDocs(texts: readonly unknown[], tags: readonly string[] = []): string[] {
-  const blocks: string[][] = [];
-  const seen = new Set<string>();
-  for (const text of texts) {
-    if (typeof text !== "string") {
-      continue;
-    }
-
-    const trimmed = text.trim();
-    if (trimmed === "" || seen.has(trimmed)) {
-      continue;
-    }
-
-    seen.add(trimmed);
-    blocks.push(trimmed.split(/\r?\n/));
-  }
-
-  if (tags.length > 0) {
-    blocks.push([...tags]);
-  }
-
-  return blocks.flatMap((block, index) => index === 0 ? block : ["", ...block]);
-}
-
-/**
  * Create a keyword type.
  *
  * @param name The keyword.
@@ -285,13 +291,16 @@ function isKeyword(node: TypeNode, name: KeywordName): boolean {
 /**
  * Remove structurally identical nodes, keeping the first occurrence of each.
  *
+ * Documentation comments do not change a type, so nodes that differ only in the docs
+ * of their properties are treated as identical, and the first node's docs are kept.
+ *
  * @param nodes The nodes to deduplicate.
  * @returns The unique nodes in their original order.
  */
 function deduplicate(nodes: readonly TypeNode[]): TypeNode[] {
   const seen = new Set<string>();
   return nodes.filter((node) => {
-    const key = JSON.stringify(node);
+    const key = JSON.stringify(node, ignoreDocs);
     if (seen.has(key)) {
       return false;
     }
@@ -299,4 +308,15 @@ function deduplicate(nodes: readonly TypeNode[]): TypeNode[] {
     seen.add(key);
     return true;
   });
+}
+
+/**
+ * Omit documentation from the JSON used to compare type nodes.
+ *
+ * @param key The property name being serialized.
+ * @param value The property value being serialized.
+ * @returns The value, or `undefined` to omit `docs` properties.
+ */
+function ignoreDocs(key: string, value: unknown): unknown {
+  return key === "docs" ? undefined : value;
 }

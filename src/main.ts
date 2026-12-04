@@ -7,14 +7,17 @@
  * step are handled here to determine the final exit code.
  */
 
-import { parseArguments } from "./cli.ts";
-import { deriveEndpoints } from "./generation/endpoints.ts";
-import { deriveModels } from "./generation/models.ts";
-import { deriveModelNames } from "./generation/naming.ts";
+import { CommanderError } from "commander";
+import pkg from "../package.json" with { type: "json" };
+import { createParser, parseArgs } from "./cli.ts";
+import { deriveDeclarations } from "./generation/declarations.ts";
+import { assignNames } from "./generation/naming.ts";
+import { renderModule } from "./generation/render.ts";
+import { resolveDocument } from "./generation/resolve.ts";
 import { parseOpenApiText } from "./openapi/parse.ts";
 import { readOpenApiSource } from "./openapi/read.ts";
-import { checkOutput, type OutputStreams, reportError, writeOutput } from "./rendering/output.ts";
-import { renderModule } from "./rendering/render.ts";
+import { validateOpenApiDocument } from "./openapi/validate.ts";
+import { checkOutput, writeOutput } from "./output.ts";
 
 /** Exit code for a successful run. */
 const EXIT_SUCCESS = 0;
@@ -26,38 +29,43 @@ const EXIT_FAILURE = 1;
  * Generate TypeScript definitions from an OpenAPI document.
  *
  * @param args The application command line arguments, excluding the executable and script paths.
- * @param streams Input/Output streams for generated code and messages.
  * @returns A promise for the process exit code.
  */
-export async function main(args: readonly string[], streams: OutputStreams = process): Promise<number> {
-  const parsedArgs = parseArguments(args);
+export async function main(args: readonly string[]): Promise<number> {
+  const parser = createParser(pkg.version);
 
   try {
-    // Fetch and parse the openapi specification
+    // Parse the raw command line arguments
+    const parsedArgs = parseArgs(parser, args);
+
+    // Fetch, parse, and validate the openapi specification
     const openApiSource = await readOpenApiSource(parsedArgs.schema);
-    const openApiSpec = parseOpenApiText(openApiSource.text);
+    const unvalidatedSpec = parseOpenApiText(openApiSource.text);
+    const openApiSpec = validateOpenApiDocument(unvalidatedSpec);
 
-    // Derive TypeScript interfaces
-    const modelNames = deriveModelNames(openApiSpec);
-    const models = deriveModels(openApiSpec, modelNames);
-    const endpoints = deriveEndpoints(openApiSpec, modelNames);
-
-    // Render the declarations as TypeScript source
-    const code = renderModule(models, endpoints, openApiSpec.info, openApiSource.name);
+    // Name the model types, derive TypeScript declarations, and render the TS module
+    const api = resolveDocument(openApiSpec);
+    const typeNames = assignNames(api.schemas.keys());
+    const module = deriveDeclarations(api, typeNames);
+    const code = renderModule(module, openApiSource.name);
 
     // Deliver the generated code
     if (parsedArgs.action === "check") {
-      const upToDate = checkOutput(code, parsedArgs.output, streams);
+      const upToDate = checkOutput(code, parsedArgs.output);
       return upToDate ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
-    writeOutput(code, parsedArgs.output, streams);
+    writeOutput(code, parsedArgs.output);
     return EXIT_SUCCESS;
 
   } catch (error) {
-    reportError(error, streams);
+    // Commander has already printed its own message
+    if (error instanceof CommanderError) {
+      return error.exitCode;
+    }
+
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`error: ${message}\n`);
     return EXIT_FAILURE;
   }
 }
-
-

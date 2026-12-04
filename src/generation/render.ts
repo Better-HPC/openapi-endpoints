@@ -1,6 +1,6 @@
 /** Rendering of syntax nodes as the source text of the generated module. */
 
-import type { DeclarationNode, LiteralValue, TypeDeclarationNode, TypeNode } from "../generation/utils.ts";
+import type { DeclarationNode, LiteralValue, ModuleNode, TypeDeclarationNode, TypeNode, } from "../helpers/nodes.ts";
 import type { OpenApiInfo } from "../openapi/parse.ts";
 
 /** Name of the generator, shown in the header comment of generated modules. */
@@ -9,34 +9,27 @@ const GENERATOR_NAME = "openapi-endpoints";
 /** Indentation used for each nesting level of generated code. */
 const INDENT = "  ";
 
-/** Regex matching for property names that can be written without quotes. */
+/** Regex pattern for property names that can be written without quotes. */
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
-/** Regex matching for canonical non-negative integers, which can be written as unquoted property names. */
+/** Regex pattern for canonical non-negative integers, which can be written as unquoted property names. */
 const CANONICAL_INTEGER = /^(?:0|[1-9]\d*)$/;
 
 /**
  * Render the complete TypeScript module for an OpenAPI document.
  *
  * The module contains a header comment, the model types, and the endpoint types, in
- * that order. The model section is omitted if there are no models.
+ * that order.
  *
- * @param models The model type declarations.
- * @param endpoints The declarations of the endpoint map and its helper types.
- * @param info Metadata about the API, used for the title and version in the header comment.
+ * @param module The module, with names assigned to its model types.
  * @param sourceName Name of the source file shown in the header comment.
  * @returns The TypeScript source of the module.
  */
-export function renderModule(
-  models: readonly DeclarationNode[],
-  endpoints: readonly DeclarationNode[],
-  info: OpenApiInfo,
-  sourceName: string,
-): string {
+export function renderModule(module: ModuleNode, sourceName: string): string {
   const blocks = [
-    printHeader(info, sourceName),
-    ...(models.length > 0 ? models.map((model) => printDeclaration(model)) : []),
-    ...endpoints.map((endpoint) => printDeclaration(endpoint)),
+    printHeader(module.info, sourceName),
+    ...module.models.map((model) => printDeclaration(model)),
+    ...module.endpoints.map((endpoint) => printDeclaration(endpoint)),
   ];
 
   return `${blocks.join("\n\n")}\n`;
@@ -122,7 +115,7 @@ function printType(node: TypeNode, depth = 0): string {
  * @param depth The nesting level of the object type.
  * @returns The TypeScript source for the object type.
  */
-function printObject(node: Extract<TypeNode, {kind: "object"}>, depth: number): string {
+function printObject(node: Extract<TypeNode, { kind: "object" }>, depth: number): string {
   if (node.properties.length === 0) {
     return node.indexType ? `{ [key: string]: ${printType(node.indexType, depth)} }` : "{}";
   }
