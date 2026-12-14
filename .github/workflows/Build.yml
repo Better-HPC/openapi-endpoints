@@ -41,3 +41,4 @@ jobs:
         with:
           name: openapi-endpoints
           path: package
+          if-no-files-found: error
