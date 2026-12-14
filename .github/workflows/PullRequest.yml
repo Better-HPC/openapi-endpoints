@@ -4,6 +4,10 @@ on:
   pull_request:
 
 jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/Build.yml
+
   qa:
     name: QA
     uses: ./.github/workflows/QA.yml
@@ -11,6 +15,7 @@ jobs:
 
   test:
     name: Test
+    needs: build
     uses: ./.github/workflows/Test.yml
     secrets: inherit
 
