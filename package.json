@@ -1,5 +1,5 @@
 {
-  "name": "@better-hpc/openapi-endpoints",
+  "name": "@betterhpc/openapi-endpoints",
   "version": "0.0.0",
   "description": "Generate TypeScript model types and a typed endpoint map from an OpenAPI document.",
   "license": "GPL-3.0-or-later",
