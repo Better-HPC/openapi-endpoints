@@ -10,7 +10,7 @@ on:
 
 jobs:
   tests:
-    name: Tests
+    name: Unit Tests (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
 
     strategy:

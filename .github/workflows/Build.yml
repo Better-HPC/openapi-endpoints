@@ -32,7 +32,9 @@ jobs:
 
       # Packing runs the `prepack` script, which compiles the sources into dist/
       - name: Build npm package
-        run: npm pack --pack-destination package
+        run: |
+          mkdir -p package
+          npm pack --pack-destination package
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7

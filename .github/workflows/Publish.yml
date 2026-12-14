@@ -15,7 +15,7 @@ jobs:
           node-version: 'lts/*'
           registry-url: https://registry.npmjs.org
 
-      # Trusted publishing requires npm 11.5.1 or newer
+      # Trusted NPM publishing requires npm 11.5.1 or newer
       - name: Update npm
         run: npm install --global npm@latest
 
@@ -25,6 +25,5 @@ jobs:
           name: openapi-endpoints
           path: package
 
-      # Scoped packages are private by default, so public access must be requested
       - name: Publish package
         run: npm publish package/*.tgz --access public
