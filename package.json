@@ -3,13 +3,17 @@
   "version": "0.0.0",
   "description": "Generate TypeScript model types and a typed endpoint map from an OpenAPI document.",
   "license": "GPL-3.0-or-later",
-  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Better-HPC/openapi-endpoints.git"
+  },
   "keywords": [
     "openapi",
     "typescript",
     "codegen",
     "types"
   ],
+  "type": "module",
   "bin": {
     "openapi-endpoints": "./dist/bin.js"
   },
